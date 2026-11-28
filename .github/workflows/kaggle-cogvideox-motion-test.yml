@@ -1,0 +1,277 @@
+name: Kaggle Bridge - CogVideoX Free Motion Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kaggle-cogvideox-motion-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cogvideox-motion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: chatgpt-bridge-cogvideox-motion-test-v2
+    steps:
+      - name: Validate Kaggle credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install Kaggle CLI
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install kaggle six
+
+      - name: Configure Kaggle authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.kaggle"
+          python - <<'PY'
+          import json, os
+          p = os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p, "w") as f:
+              json.dump({"username": os.environ["KAGGLE_USERNAME"],
+                         "key": os.environ["KAGGLE_KEY"]}, f)
+          os.chmod(p, 0o600)
+          PY
+
+      - name: Submit CogVideoX-2B GPU kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p kernel output
+          export KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          cat > kernel/kernel-metadata.json <<EOF
+          {
+            "id": "${KERNEL_ID}",
+            "title": "CogVideoX 2B Anime Motion Test V2",
+            "code_file": "main.py",
+            "language": "python",
+            "kernel_type": "script",
+            "is_private": true,
+            "enable_gpu": true,
+            "enable_internet": true,
+            "dataset_sources": [],
+            "competition_sources": [],
+            "kernel_sources": [],
+            "model_sources": []
+          }
+          EOF
+          cat > kernel/main.py <<'PY'
+          import os, sys, json, time, traceback, subprocess
+          from datetime import datetime, timezone
+          OUT = "/kaggle/working"
+          os.makedirs(OUT, exist_ok=True)
+          receipt = {
+              "status": "BOOTSTRAP",
+              "started_utc": datetime.now(timezone.utc).isoformat(),
+              "model": "THUDM/CogVideoX-2b",
+              "task": "text-to-video",
+              "prompt_goal": "anime woman visibly waves, turns, then walks two steps",
+              "resolution": "720x480",
+              "frames_requested": 49,
+              "fps": 8,
+              "inference_steps": 25,
+              "seed": 20261129
+          }
+          def save():
+              with open(os.path.join(OUT, "motion_test_receipt.json"), "w") as f:
+                  json.dump(receipt, f, indent=2)
+          try:
+              import torch
+              receipt["torch"] = torch.__version__
+              receipt["cuda_available"] = torch.cuda.is_available()
+              if not torch.cuda.is_available():
+                  raise RuntimeError("CUDA unavailable")
+              receipt["gpu"] = torch.cuda.get_device_name(0)
+              receipt["gpu_memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2)
+              receipt["gpu_count_visible"] = torch.cuda.device_count()
+              save()
+              subprocess.check_call([
+                  sys.executable, "-m", "pip", "install", "--quiet",
+                  "diffusers==0.35.2", "transformers==4.57.1",
+                  "accelerate==1.10.1", "imageio[ffmpeg]",
+                  "sentencepiece", "safetensors", "opencv-python-headless==4.10.0.84"
+              ])
+              from diffusers import CogVideoXPipeline
+              from diffusers.utils import export_to_video
+              import cv2
+              import numpy as np
+              torch.set_grad_enabled(False)
+              torch.backends.cuda.matmul.allow_tf32 = True
+              torch.cuda.reset_peak_memory_stats()
+              t0 = time.time()
+              pipe = CogVideoXPipeline.from_pretrained(
+                  "THUDM/CogVideoX-2b",
+                  torch_dtype=torch.float16,
+                  use_safetensors=True
+              )
+              pipe.enable_sequential_cpu_offload()
+              pipe.vae.enable_slicing()
+              pipe.vae.enable_tiling()
+              prompt = (
+                  "A single continuous, bright, beautifully animated 2D anime film shot. "
+                  "A young adult woman with short auburn hair, wearing a vivid yellow jacket, "
+                  "black trousers and white sneakers, stands full-body in a sunlit Japanese "
+                  "train-station plaza. The camera is completely locked on a tripod, medium-wide "
+                  "framing, no camera movement. She performs three clearly visible actions in "
+                  "sequence: first she raises her RIGHT hand from her side and waves it three "
+                  "times above shoulder level; next she turns her head and upper torso to look "
+                  "over her LEFT shoulder; finally she takes TWO natural steps forward toward "
+                  "the camera and stops. Her arms, hands, head, torso and legs visibly move. "
+                  "Fluid continuous character animation, consistent face and clothing, clean "
+                  "anatomy, expressive pose changes, crisp anime line art, rich cel shading, "
+                  "vivid daylight, bright exposure, uncluttered background."
+              )
+              negative = (
+                  "still image, frozen pose, static character, slideshow, black screen, "
+                  "underexposed, silhouette, blurry, flicker, jitter, camera movement, zoom, "
+                  "cuts, scene transition, duplicate person, extra arms, extra fingers, "
+                  "malformed hands, distorted limbs, changing clothes, text, subtitles, watermark"
+              )
+              result = pipe(
+                  prompt=prompt,
+                  negative_prompt=negative,
+                  num_frames=49,
+                  height=480,
+                  width=720,
+                  num_inference_steps=25,
+                  guidance_scale=6.0,
+                  generator=torch.Generator(device="cuda").manual_seed(20261129)
+              )
+              frames = result.frames[0]
+              video_path = os.path.join(OUT, "cogvideox_anime_motion_test.mp4")
+              export_to_video(frames, video_path, fps=8)
+              cap = cv2.VideoCapture(video_path)
+              grays, brights = [], []
+              while True:
+                  ok, frame = cap.read()
+                  if not ok: break
+                  gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                  grays.append(gray)
+                  brights.append(float(np.mean(gray)))
+              cap.release()
+              if len(grays) < 16:
+                  raise RuntimeError(f"Only {len(grays)} frames decoded")
+              flows, diffs = [], []
+              for a, b in zip(grays[:-1], grays[1:]):
+                  flow = cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+                  flows.append(float(np.mean(np.sqrt(flow[...,0]**2 + flow[...,1]**2))))
+                  diffs.append(float(np.mean(cv2.absdiff(a,b))))
+              ids = np.linspace(0, len(grays)-1, 8, dtype=int)
+              thumbs = []
+              cap = cv2.VideoCapture(video_path)
+              for idx in ids:
+                  cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+                  ok, bgr = cap.read()
+                  if ok:
+                      thumb = cv2.resize(bgr, (360, 240))
+                      cv2.putText(thumb, f"frame {idx}", (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255,255,255), 2)
+                      thumbs.append(thumb)
+              cap.release()
+              if thumbs:
+                  sheet = np.vstack([np.hstack(thumbs[:4]), np.hstack(thumbs[4:])])
+                  cv2.imwrite(os.path.join(OUT, "cogvideox_contact_sheet.jpg"), sheet)
+              metrics = {
+                  "decoded_frames": len(grays),
+                  "video_bytes": os.path.getsize(video_path),
+                  "mean_brightness": round(float(np.mean(brights)), 2),
+                  "mean_optical_flow_px": round(float(np.mean(flows)), 4),
+                  "median_optical_flow_px": round(float(np.median(flows)), 4),
+                  "mean_frame_difference": round(float(np.mean(diffs)), 4)
+              }
+              receipt.update({
+                  "status": "VIDEO_GENERATED",
+                  "metrics": metrics,
+                  "motion_screen_passed": bool(
+                      len(grays) >= 32 and metrics["video_bytes"] >= 100000 and
+                      metrics["mean_brightness"] >= 25 and
+                      metrics["mean_optical_flow_px"] >= 0.15 and
+                      metrics["mean_frame_difference"] >= 0.5
+                  ),
+                  "semantic_action_verified": False,
+                  "semantic_note": "Metrics screen for visible change only; visual inspection of the MP4/contact sheet is required to verify waving, turning and walking.",
+                  "generation_seconds": round(time.time()-t0, 2),
+                  "peak_gpu_memory_gb": round(torch.cuda.max_memory_allocated()/1024**3, 2),
+                  "finished_utc": datetime.now(timezone.utc).isoformat()
+              })
+              save()
+              print("COGVIDEOX_MOTION_RECEIPT")
+              print(json.dumps(receipt, indent=2))
+          except Exception as e:
+              receipt.update({
+                  "status": "GENERATION_FAILED",
+                  "error": repr(e),
+                  "traceback": traceback.format_exc(),
+                  "finished_utc": datetime.now(timezone.utc).isoformat()
+              })
+              save()
+              print(json.dumps(receipt, indent=2))
+              raise
+          PY
+          kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
+
+      - name: Wait for Kaggle kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          complete=false
+          for i in $(seq 1 360); do
+            echo "Kaggle status poll $i/360"
+            status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
+            echo "$status"
+            if echo "$status" | grep -Eqi 'COMPLETE'; then complete=true; break; fi
+            if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
+              mkdir -p output
+              kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+              cat output/kaggle-kernel.log
+              exit 1
+            fi
+            sleep 30
+          done
+          if [ "$complete" != "true" ]; then
+            mkdir -p output
+            kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+            echo "Timed out waiting for Kaggle."
+            exit 1
+          fi
+
+      - name: Retrieve video and diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          mkdir -p output
+          kaggle kernels output "$KERNEL_ID" -p output
+          test -s output/cogvideox_anime_motion_test.mp4
+          test -s output/motion_test_receipt.json
+          cat output/motion_test_receipt.json
+
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cogvideox-free-motion-test
+          path: |
+            output/cogvideox_anime_motion_test.mp4
+            output/motion_test_receipt.json
+            output/cogvideox_contact_sheet.jpg
+            output/kaggle-kernel.log
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
