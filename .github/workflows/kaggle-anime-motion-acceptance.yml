@@ -1,0 +1,291 @@
+name: Kaggle Bridge - Anime Motion Acceptance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kaggle-anime-motion-acceptance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  anime-motion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: chatgpt-bridge-anime-motion-acceptance
+    steps:
+      - name: Validate Kaggle credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install kaggle
+
+      - name: Configure Kaggle authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.kaggle"
+          python - <<'PY'
+          import json, os
+          with open(os.path.expanduser("~/.kaggle/kaggle.json"), "w") as f:
+              json.dump({"username": os.environ["KAGGLE_USERNAME"],
+                         "key": os.environ["KAGGLE_KEY"]}, f)
+          os.chmod(os.path.expanduser("~/.kaggle/kaggle.json"), 0o600)
+          PY
+
+      - name: Create Kaggle GPU kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p kernel output
+          export KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          cat > kernel/kernel-metadata.json <<EOF
+          {
+            "id": "${KERNEL_ID}",
+            "title": "ChatGPT Bridge Anime Motion Acceptance",
+            "code_file": "main.py",
+            "language": "python",
+            "kernel_type": "script",
+            "is_private": true,
+            "enable_gpu": true,
+            "enable_internet": true,
+            "dataset_sources": [],
+            "competition_sources": [],
+            "kernel_sources": [],
+            "model_sources": []
+          }
+          EOF
+          cat > kernel/main.py <<'PY'
+          import os, sys, json, time, traceback, subprocess
+          from datetime import datetime, timezone
+
+          OUT = "/kaggle/working"
+          os.makedirs(OUT, exist_ok=True)
+          receipt = {
+              "status": "BOOTSTRAP",
+              "started_utc": datetime.now(timezone.utc).isoformat(),
+              "model": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
+              "style": "cinematic ultra-detailed anime",
+              "requested_action": "character raises arm, waves, turns and walks",
+              "frames": 49, "fps": 8, "source_size": "832x480"
+          }
+          def save():
+              with open(os.path.join(OUT, "motion_acceptance.json"), "w") as f:
+                  json.dump(receipt, f, indent=2)
+
+          try:
+              import torch
+              receipt["torch"] = torch.__version__
+              receipt["cuda_available"] = torch.cuda.is_available()
+              if not torch.cuda.is_available():
+                  raise RuntimeError("Kaggle GPU/CUDA is unavailable")
+              receipt["gpu"] = torch.cuda.get_device_name(0)
+              receipt["gpu_memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2)
+              save()
+
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet",
+                  "diffusers==0.35.2", "transformers==4.57.1",
+                  "accelerate==1.10.1", "imageio[ffmpeg]",
+                  "ftfy", "sentencepiece", "safetensors", "opencv-python-headless==4.10.0.84"])
+
+              from diffusers import WanPipeline
+              from diffusers.utils import export_to_video
+              import cv2
+              import numpy as np
+
+              torch.set_grad_enabled(False)
+              torch.backends.cuda.matmul.allow_tf32 = True
+              torch.cuda.reset_peak_memory_stats()
+              started = time.time()
+
+              pipe = WanPipeline.from_pretrained(
+                  "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
+                  torch_dtype=torch.float16
+              )
+              pipe.enable_model_cpu_offload()
+
+              prompt = (
+                  "A single continuous cinematic anime film shot, not a montage. "
+                  "A young adult anime woman with short vivid auburn hair, wearing a bright "
+                  "yellow jacket, black trousers and white sneakers, stands in a sunlit "
+                  "Japanese train-station plaza. Full body visible, clear bright daylight, "
+                  "clean uncluttered background. The camera is locked on a tripod at medium-wide "
+                  "distance and does not move. She performs a clearly readable sequence of "
+                  "physical actions: first she lifts her RIGHT arm from her side, raises her "
+                  "hand above shoulder height and waves three times; then she turns her head "
+                  "and upper body to look over her left shoulder; then she takes two natural "
+                  "walking steps forward toward the camera and comes to a stop. Her body, arms, "
+                  "hands, clothing and legs move continuously and coherently throughout the shot. "
+                  "Fluid hand-drawn feature-film anime motion, richly detailed 2D/3D hybrid anime "
+                  "rendering, expressive face, consistent character design, crisp linework, "
+                  "beautiful cel shading, vivid but natural colors, stable anatomy, polished "
+                  "cinematic animation, bright exposure, visible subject."
+              )
+              negative = (
+                  "still image, frozen pose, slideshow, static character, black screen, "
+                  "underexposed, silhouette, blurry, flicker, jitter, camera movement, "
+                  "camera zoom, cuts, scene transition, duplicate person, extra arms, "
+                  "extra fingers, malformed hands, distorted limbs, changing clothes, "
+                  "text, subtitles, watermark, logo"
+              )
+
+              result = pipe(
+                  prompt=prompt,
+                  negative_prompt=negative,
+                  num_frames=49,
+                  height=480,
+                  width=832,
+                  num_inference_steps=25,
+                  guidance_scale=5.0,
+                  generator=torch.Generator(device="cuda").manual_seed(20261129)
+              )
+              frames = result.frames[0]
+              raw_path = os.path.join(OUT, "anime_motion_test.mp4")
+              export_to_video(frames, raw_path, fps=8)
+
+              # Decode generated video and calculate objective motion/exposure diagnostics.
+              cap = cv2.VideoCapture(raw_path)
+              gray_frames, brightness = [], []
+              while True:
+                  ok, frame = cap.read()
+                  if not ok: break
+                  gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                  gray_frames.append(gray)
+                  brightness.append(float(np.mean(gray)))
+              cap.release()
+              if len(gray_frames) < 16:
+                  raise RuntimeError(f"Video decode yielded only {len(gray_frames)} frames")
+
+              flow_means, flow_medians, frame_diffs = [], [], []
+              for a, b in zip(gray_frames[:-1], gray_frames[1:]):
+                  flow = cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+                  mag = np.sqrt(flow[...,0]**2 + flow[...,1]**2)
+                  flow_means.append(float(np.mean(mag)))
+                  flow_medians.append(float(np.median(mag)))
+                  frame_diffs.append(float(np.mean(cv2.absdiff(a,b))))
+
+              # Contact sheet for manual semantic inspection.
+              sample_ids = np.linspace(0, len(gray_frames)-1, min(8, len(gray_frames)), dtype=int)
+              thumbs = []
+              for idx in sample_ids:
+                  frame = cv2.VideoCapture(raw_path)
+                  frame.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+                  ok, bgr = frame.read()
+                  frame.release()
+                  if ok:
+                      thumb = cv2.resize(bgr, (320, 180))
+                      cv2.putText(thumb, f"frame {idx}", (8, 22),
+                                  cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255,255,255), 2)
+                      thumbs.append(thumb)
+              if thumbs:
+                  sheet = np.vstack([np.hstack(thumbs[:4]), np.hstack(thumbs[4:8])]) if len(thumbs)>4 else np.hstack(thumbs)
+                  cv2.imwrite(os.path.join(OUT, "motion_contact_sheet.jpg"), sheet)
+
+              size = os.path.getsize(raw_path)
+              metrics = {
+                  "decoded_frames": len(gray_frames),
+                  "mean_brightness_0_255": round(float(np.mean(brightness)), 2),
+                  "min_brightness_0_255": round(float(np.min(brightness)), 2),
+                  "mean_optical_flow_px": round(float(np.mean(flow_means)), 4),
+                  "median_optical_flow_px": round(float(np.median(flow_medians)), 4),
+                  "mean_frame_difference_0_255": round(float(np.mean(frame_diffs)), 4),
+                  "video_bytes": size
+              }
+              # These are screening thresholds only, not proof of correct action.
+              motion_screen = (
+                  len(gray_frames) >= 32 and size >= 100000 and
+                  metrics["mean_brightness_0_255"] >= 25 and
+                  metrics["mean_optical_flow_px"] >= 0.15 and
+                  metrics["mean_frame_difference_0_255"] >= 0.5
+              )
+              receipt.update({
+                  "status": "MOTION_SCREEN_PASSED" if motion_screen else "MOTION_SCREEN_FAILED",
+                  "metrics": metrics,
+                  "motion_screen_passed": bool(motion_screen),
+                  "semantic_action_verified": False,
+                  "semantic_note": "Automated motion metrics cannot verify the requested wave/turn/walk. Contact sheet and MP4 require visual inspection.",
+                  "generation_seconds": round(time.time()-started, 2),
+                  "peak_gpu_memory_gb": round(torch.cuda.max_memory_allocated()/1024**3, 2),
+                  "finished_utc": datetime.now(timezone.utc).isoformat()
+              })
+              save()
+              print("MOTION_ACCEPTANCE_RECEIPT")
+              print(json.dumps(receipt, indent=2))
+              if not motion_screen:
+                  raise RuntimeError("Generated video failed motion/exposure screening")
+          except Exception as e:
+              receipt.update({"status": "GENERATION_FAILED", "error": repr(e),
+                              "traceback": traceback.format_exc(),
+                              "finished_utc": datetime.now(timezone.utc).isoformat()})
+              save()
+              print(json.dumps(receipt, indent=2))
+              raise
+          PY
+          kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
+
+      - name: Wait for Kaggle generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          complete=false
+          for i in $(seq 1 360); do
+            echo "Kaggle execution status check $i/360"
+            status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
+            echo "$status"
+            if echo "$status" | grep -Eqi 'COMPLETE'; then complete=true; break; fi
+            if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
+              kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+              cat output/kaggle-kernel.log
+              exit 1
+            fi
+            sleep 30
+          done
+          if [ "$complete" != "true" ]; then
+            kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+            exit 1
+          fi
+
+      - name: Retrieve and validate artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          kaggle kernels output "$KERNEL_ID" -p output
+          test -s output/anime_motion_test.mp4
+          test -s output/motion_acceptance.json
+          cat output/motion_acceptance.json
+          python - <<'PY'
+          import json
+          with open("output/motion_acceptance.json") as f: r=json.load(f)
+          if r.get("status") != "MOTION_SCREEN_PASSED":
+              raise SystemExit("Motion screening did not pass")
+          PY
+
+      - name: Upload video and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaggle-anime-motion-acceptance
+          path: |
+            output/anime_motion_test.mp4
+            output/motion_acceptance.json
+            output/motion_contact_sheet.jpg
+            output/kaggle-kernel.log
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
