@@ -77,10 +77,7 @@ jobs:
                   r.raise_for_status()
                   return {"path": r.json()[0], "meta": {"_type": "gradio.FileData"}}
 
-              def call(self, api_name, data):
-                  dep = next((d for d in self.dependencies if d.get("api_name") == api_name), None)
-                  if dep is None:
-                      raise RuntimeError("API endpoint not found in live Space config: " + api_name)
+              def call(self, dep, data):
                   fn = dep.get("id", self.dependencies.index(dep))
                   session = "wan" + str(int(time.time() * 1000))
                   joined = self.http.post(BASE + self.api + "/queue/join",
@@ -124,6 +121,21 @@ jobs:
           started = time.time()
           sp = PinnedSpace()
           report["replica"] = sp.replica
+          candidates = [
+              d for d in sp.dependencies
+              if len(d.get("inputs", [])) == 9 and len(d.get("outputs", [])) == 2
+          ]
+          print("Live Gradio API candidates:", json.dumps([
+              {"id": d.get("id"), "api_name": d.get("api_name"),
+               "inputs": d.get("inputs"), "outputs": d.get("outputs")}
+              for d in candidates
+          ]))
+          if len(candidates) != 1:
+              raise RuntimeError(
+                  "Expected exactly one 9-input/2-output video generation dependency; "
+                  f"found {len(candidates)}. No inference was submitted."
+              )
+          generate_dep = candidates[0]
           print("Connected to public Space; pinned replica:", sp.replica)
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
@@ -143,8 +155,10 @@ jobs:
               "flicker, jitter, frozen pose, abrupt cuts, low resolution, oversharpening"
           )
           print("Requesting a single 3.5-second, 6-step video. Anonymous quota may reject it.")
-          output = sp.call("/generate_video", [
-              uploaded, prompt, 6, negative, 3.5, 1.0, 1.0, 42, False
+          # Current live Space UI order: image, prompt, negative prompt, duration,
+          # guidance scale, guidance scale 2, steps, seed, randomize seed.
+          output = sp.call(generate_dep, [
+              uploaded, prompt, negative, 3.5, 1.0, 1.0, 6, 42, False
           ])
           if not output:
               raise RuntimeError("Wan Space returned an empty output list")
