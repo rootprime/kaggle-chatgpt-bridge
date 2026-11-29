@@ -1,0 +1,238 @@
+name: Cloudinary Image-to-Video - controlled evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Scene motion to generate"
+        required: true
+        type: string
+        default: "A lone android discovers a glowing seed in an abandoned underground botanical garden"
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  cloudinary-i2v:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[CLOUDINARY TEST]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'A lone android discovers a glowing seed in an abandoned underground botanical garden' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade requests pillow
+
+      - name: Upload source frame, generate one 4-second video, poll and validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source output
+          test -n "${CLOUDINARY_CLOUD_NAME:-}" || { echo "CLOUDINARY_CLOUD_NAME secret is missing"; exit 1; }
+          test -n "${CLOUDINARY_API_KEY:-}" || { echo "CLOUDINARY_API_KEY secret is missing"; exit 1; }
+          test -n "${CLOUDINARY_API_SECRET:-}" || { echo "CLOUDINARY_API_SECRET secret is missing"; exit 1; }
+
+          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15315913130/zip" \
+            -o source/source-artifact.zip
+          unzip -q source/source-artifact.zip -d source
+
+          python - <<'PY'
+          import os, json, time, hashlib, subprocess
+          from pathlib import Path
+          from urllib.parse import urlencode
+          import requests
+          from PIL import Image
+
+          cloud = os.environ["CLOUDINARY_CLOUD_NAME"]
+          api_key = os.environ["CLOUDINARY_API_KEY"]
+          api_secret = os.environ["CLOUDINARY_API_SECRET"]
+          topic = os.environ["TOPIC"].strip()
+          if not topic:
+              raise RuntimeError("Topic is empty.")
+
+          frames = list(Path("source").rglob("scene_1_last_frame.jpg"))
+          if not frames:
+              raise RuntimeError("The prior validated source artifact does not contain scene_1_last_frame.jpg.")
+          img = Image.open(frames[0]).convert("RGB")
+          # Prepare a vertical source frame; do not distort the character.
+          w, h = img.size
+          target_ratio = 9 / 16
+          if w / h > target_ratio:
+              nw = int(h * target_ratio)
+              left = max(0, (w - nw) // 2)
+              img = img.crop((left, 0, left + nw, h))
+          else:
+              nh = int(w / target_ratio)
+              top = max(0, (h - nh) // 2)
+              img = img.crop((0, top, w, top + nh))
+          img.thumbnail((720, 1280), Image.Resampling.LANCZOS)
+          img.save("output/cloudinary_input.jpg", quality=94)
+
+          # Signed server-side Upload API request.
+          timestamp = int(time.time())
+          public_id = "automation-tests/android-seed-source"
+          signed_params = {"public_id": public_id, "timestamp": timestamp}
+          to_sign = "&".join(f"{k}={signed_params[k]}" for k in sorted(signed_params)) + api_secret
+          signature = hashlib.sha1(to_sign.encode("utf-8")).hexdigest()
+          with open("output/cloudinary_input.jpg", "rb") as image_file:
+              upload = requests.post(
+                  f"https://api.cloudinary.com/v1_1/{cloud}/image/upload",
+                  data={
+                      "api_key": api_key,
+                      "timestamp": timestamp,
+                      "public_id": public_id,
+                      "signature": signature
+                  },
+                  files={"file": ("cloudinary_input.jpg", image_file, "image/jpeg")},
+                  timeout=120
+              )
+          if not upload.ok:
+              raise RuntimeError(f"Cloudinary source upload failed: HTTP {upload.status_code}: {upload.text[:3000]}")
+          uploaded = upload.json()
+          asset_id = uploaded.get("asset_id")
+          if not asset_id:
+              raise RuntimeError("Upload response did not include asset_id: " + json.dumps(uploaded)[:2000])
+          print("Source image uploaded. Cloudinary asset ID:", asset_id)
+
+          prompt = (
+              "Animate this exact source image as one continuous premium Japanese theatrical anime shot. "
+              + topic + ". Preserve the android's exact face, short dark hair, cream field jacket, body "
+              "proportions, color palette, and the original environment. The android slowly raises its "
+              "eyes toward the glowing seed, then deliberately opens its near hand. A fine living green "
+              "tendril unfurls around the seed and tiny spores drift through the air. Show clear eye "
+              "tracking, natural finger articulation, subtle breathing, hair and jacket movement. "
+              "Slow cinematic camera push-in, layered depth, volumetric light, rich restrained color "
+              "grading, detailed theatrical anime rendering. Keep the character large and readable. "
+              "One continuous shot, no cuts, no scene change, no text, no letters, no symbols, no logos, "
+              "no subtitles, no watermark."
+          )
+          base = f"https://api.cloudinary.com/v2/video/{cloud}/image_to_video/generate"
+          auth = (api_key, api_secret)
+          payload = {
+              "image_asset_id": asset_id,
+              "prompt": prompt,
+              "duration": 4,
+              "resolution": "720p",
+              "aspect_ratio": "9:16",
+              "generate_audio": False,
+              "negative_prompt": [
+                  "watermark", "flickering", "text", "logos",
+                  "deformed hands", "extra fingers", "scene changes"
+              ],
+              "folder": "automation-tests"
+          }
+          report = {
+              "provider": "Cloudinary Image-to-Video (Beta)",
+              "topic": topic,
+              "input_asset_id": asset_id,
+              "duration_requested_seconds": 4,
+              "resolution": "720p",
+              "aspect_ratio": "9:16",
+              "audio": False,
+              "status": "SUBMITTING"
+          }
+          Path("output/cloudinary_report.json").write_text(json.dumps(report, indent=2))
+          response = requests.post(base, auth=auth, json=payload, timeout=120)
+          print("Generation create HTTP status:", response.status_code)
+          if response.status_code != 201:
+              raise RuntimeError(f"Cloudinary generation request rejected: HTTP {response.status_code}: {response.text[:4000]}")
+          body = response.json()
+          data = body.get("data", {})
+          job_id = data.get("job_id")
+          if not job_id:
+              raise RuntimeError("Cloudinary create response has no data.job_id: " + json.dumps(body)[:2500])
+          report["job_id"] = job_id
+          report["status"] = data.get("status", "pending")
+          Path("output/cloudinary_report.json").write_text(json.dumps(report, indent=2))
+          print("Cloudinary job accepted:", job_id)
+
+          deadline = time.time() + 18 * 60
+          final = None
+          while time.time() < deadline:
+              time.sleep(10)
+              poll = requests.get(f"{base}/{job_id}", auth=auth, timeout=60)
+              if not poll.ok:
+                  raise RuntimeError(f"Cloudinary poll failed: HTTP {poll.status_code}: {poll.text[:3000]}")
+              state_body = poll.json()
+              state = state_body.get("data", {})
+              status = str(state.get("status", "")).lower()
+              print("Cloudinary job status:", status)
+              report["last_status"] = status
+              Path("output/cloudinary_report.json").write_text(json.dumps(report, indent=2))
+              if status == "completed":
+                  final = state
+                  break
+              if status == "failed":
+                  raise RuntimeError("Cloudinary generation failed: " + json.dumps(state)[:3000])
+          if final is None:
+              raise TimeoutError("Cloudinary job did not finish within 18 minutes. It was not resubmitted.")
+
+          video_url = final.get("url")
+          if not video_url:
+              raise RuntimeError("Completed Cloudinary job has no delivery URL: " + json.dumps(final)[:2000])
+          video = requests.get(video_url, timeout=180)
+          video.raise_for_status()
+          Path("output/cloudinary_candidate.mp4").write_bytes(video.content)
+          if Path("output/cloudinary_candidate.mp4").stat().st_size < 50000:
+              raise RuntimeError("Downloaded MP4 is unexpectedly small.")
+
+          probe = subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries",
+              "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+              "-of", "json", "output/cloudinary_candidate.mp4"
+          ], text=True)
+          metadata = json.loads(probe)
+          video_stream = next(s for s in metadata["streams"] if s["codec_type"] == "video")
+          duration = float(metadata["format"]["duration"])
+          if duration < 3 or duration > 6:
+              raise RuntimeError(f"Unexpected generated duration: {duration}")
+          if video_stream.get("width", 0) >= video_stream.get("height", 0):
+              raise RuntimeError(f"Output is not portrait: {video_stream.get('width')}x{video_stream.get('height')}")
+          subprocess.run([
+              "ffmpeg", "-y", "-ss", "2", "-i", "output/cloudinary_candidate.mp4",
+              "-frames:v", "1", "-q:v", "2", "output/cloudinary_sample.jpg"
+          ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+          report.update({
+              "status": "DOWNLOADED_AND_PROBED",
+              "output": "output/cloudinary_candidate.mp4",
+              "duration_seconds": round(duration, 3),
+              "dimensions": f"{video_stream.get('width')}x{video_stream.get('height')}",
+              "file_bytes": int(metadata["format"]["size"]),
+              "asset_id": final.get("asset_id"),
+              "public_id": final.get("public_id"),
+              "delivery_url": video_url,
+              "probe": metadata,
+              "visual_review_required": True
+          })
+          Path("output/cloudinary_report.json").write_text(json.dumps(report, indent=2))
+          print("FINAL REPORT:", json.dumps(report, indent=2))
+          PY
+
+      - name: Upload candidate and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudinary-image-to-video-evaluation
+          path: |
+            output/cloudinary_candidate.mp4
+            output/cloudinary_input.jpg
+            output/cloudinary_sample.jpg
+            output/cloudinary_report.json
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
