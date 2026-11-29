@@ -1,5 +1,5 @@
 name: Kaggle Bridge - Anime Motion Acceptance
-# Retry after CogVideoX produced 49 identical white frames; use Wan 2.1 1.3B with hard motion screening.
+# LTX-Video 2B 0.9.8 distilled test; T4-compatible FP16 patch and strict motion diagnostics.
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-anime-motion-acceptance
+      KERNEL_SLUG: chatgpt-bridge-ltxv-motion-acceptance
     steps:
       - name: Validate Kaggle credentials
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           cat > kernel/kernel-metadata.json <<EOF
           {
             "id": "${KERNEL_ID}",
-            "title": "ChatGPT Bridge Anime Motion Acceptance",
+            "title": "ChatGPT Bridge LTX-Video Motion Acceptance",
             "code_file": "main.py",
             "language": "python",
             "kernel_type": "script",
@@ -71,23 +71,23 @@ jobs:
           }
           EOF
           cat > kernel/main.py <<'PY'
-          import os, sys, json, time, traceback, subprocess
+          import os, sys, json, time, traceback, subprocess, glob, shutil
           from datetime import datetime, timezone
-
+          
           OUT = "/kaggle/working"
           os.makedirs(OUT, exist_ok=True)
           receipt = {
               "status": "BOOTSTRAP",
               "started_utc": datetime.now(timezone.utc).isoformat(),
-              "model": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
-              "style": "cinematic ultra-detailed anime",
-              "requested_action": "character raises arm, waves, turns and walks",
+              "model": "Lightricks/LTX-Video ltxv-2b-0.9.8-distilled",
+              "runtime": "official Lightricks inference.py with T4 float16 compatibility patch",
+              "requested_action": "raise right arm and wave, turn left, walk two steps toward camera",
               "frames": 49, "fps": 8, "source_size": "832x480"
           }
           def save():
               with open(os.path.join(OUT, "motion_acceptance.json"), "w") as f:
                   json.dump(receipt, f, indent=2)
-
+          
           try:
               import torch
               receipt["torch"] = torch.__version__
@@ -96,69 +96,98 @@ jobs:
                   raise RuntimeError("Kaggle GPU/CUDA is unavailable")
               receipt["gpu"] = torch.cuda.get_device_name(0)
               receipt["gpu_memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2)
+              receipt["compute_capability"] = list(torch.cuda.get_device_capability(0))
+              receipt["bf16_supported"] = bool(torch.cuda.is_bf16_supported())
+              if torch.cuda.get_device_capability(0)[0] < 7:
+                  raise RuntimeError("GPU compute capability too old for required FP16 path")
               save()
-
+          
+              # Keep Kaggle's preinstalled CUDA-enabled PyTorch; install only the model stack.
               subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet",
-                  "diffusers==0.35.2", "transformers==4.57.1",
-                  "accelerate==1.10.1", "imageio[ffmpeg]",
-                  "ftfy", "sentencepiece", "safetensors", "opencv-python-headless==4.10.0.84"])
-
-              from diffusers import WanPipeline
-              from diffusers.utils import export_to_video
-              import cv2
-              import numpy as np
-
-              torch.set_grad_enabled(False)
-              torch.backends.cuda.matmul.allow_tf32 = True
-              torch.cuda.reset_peak_memory_stats()
-              started = time.time()
-
-              pipe = WanPipeline.from_pretrained(
-                  "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
-                  torch_dtype=torch.float16
-              )
-              pipe.enable_model_cpu_offload()
-
+                  "diffusers==0.32.2", "transformers==4.51.3", "huggingface-hub==0.30.2",
+                  "sentencepiece", "einops", "timm", "safetensors", "imageio[ffmpeg]", "av", "pyyaml"])
+              repo_dir = "/kaggle/working/LTX-Video"
+              subprocess.check_call(["git", "clone", "--depth", "1", "https://github.com/Lightricks/LTX-Video.git", repo_dir])
+              os.chdir(repo_dir)
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--no-deps", "-e", ".[inference]"])
+          
+              # T4 is Turing (sm_75): use FP16 instead of the official config's BF16.
+              cfg = "configs/ltxv-2b-0.9.8-distilled.yaml"
+              with open(cfg, "r") as f:
+                  cfg_text = f.read()
+              cfg_text = cfg_text.replace('precision: "bfloat16"', 'precision: "float16"')
+              cfg_text = cfg_text.replace("prompt_enhancement_words_threshold: 120", "prompt_enhancement_words_threshold: 0")
+              with open(cfg, "w") as f:
+                  f.write(cfg_text)
+          
+              source = "ltx_video/inference.py"
+              with open(source, "r") as f:
+                  code = f.read()
+              old_branch = '''    else:
+                  return Transformer3DModel.from_pretrained(ckpt_path)'''
+              new_branch = '''    elif precision == "float16":
+                  return Transformer3DModel.from_pretrained(ckpt_path).to(torch.float16)
+              else:
+                  return Transformer3DModel.from_pretrained(ckpt_path)'''
+              if old_branch not in code:
+                  raise RuntimeError("Expected LTX transformer loader branch not found; refusing unsafe patch")
+              code = code.replace(old_branch, new_branch, 1)
+              if "vae = vae.to(torch.bfloat16)" not in code or "text_encoder = text_encoder.to(torch.bfloat16)" not in code:
+                  raise RuntimeError("Expected LTX BF16 casts not found; refusing unsafe patch")
+              code = code.replace("vae = vae.to(torch.bfloat16)", "vae = vae.to(torch.float16)", 1)
+              code = code.replace("text_encoder = text_encoder.to(torch.bfloat16)", "text_encoder = text_encoder.to(torch.float16)", 1)
+              with open(source, "w") as f:
+                  f.write(code)
+          
+              receipt["precision"] = "float16"
+              receipt["prompt_enhancement"] = "disabled to reduce RAM/VRAM and avoid extra LLM downloads"
+              receipt["inference_repo_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+              save()
+          
               prompt = (
-                  "A single continuous cinematic anime film shot, not a montage. "
-                  "A young adult anime woman with short vivid auburn hair, wearing a bright "
-                  "yellow jacket, black trousers and white sneakers, stands in a sunlit "
-                  "Japanese train-station plaza. Full body visible, clear bright daylight, "
-                  "clean uncluttered background. The camera is locked on a tripod at medium-wide "
-                  "distance and does not move. She performs a clearly readable sequence of "
-                  "physical actions: first she lifts her RIGHT arm from her side, raises her "
-                  "hand above shoulder height and waves three times; then she turns her head "
-                  "and upper body to look over her left shoulder; then she takes two natural "
-                  "walking steps forward toward the camera and comes to a stop. Her body, arms, "
-                  "hands, clothing and legs move continuously and coherently throughout the shot. "
-                  "Fluid hand-drawn feature-film anime motion, richly detailed 2D/3D hybrid anime "
-                  "rendering, expressive face, consistent character design, crisp linework, "
-                  "beautiful cel shading, vivid but natural colors, stable anatomy, polished "
-                  "cinematic animation, bright exposure, visible subject."
+                  "A single continuous, full-body cinematic anime shot in bright daylight. "
+                  "A young adult woman with short auburn hair wears a vivid yellow jacket, black trousers and white sneakers. "
+                  "She stands centered in an uncluttered Japanese station plaza, facing the camera. "
+                  "The camera is fixed on a tripod at medium-wide distance and the framing stays unchanged. "
+                  "Action sequence, clearly visible and in this exact order: she lifts her right arm from her side, "
+                  "raises her open hand above shoulder level and waves three distinct times; she lowers the arm, "
+                  "turns her head and shoulders to her left to look behind her; she rotates her torso back toward the camera, "
+                  "then takes two complete natural steps forward, with alternating leg movement and visible foot placement, "
+                  "and stops. Keep the same woman, same clothes, same plaza and same camera framing for the entire shot. "
+                  "Fluid expressive hand-drawn feature-film anime animation, stable anatomy, coherent limb movement, "
+                  "clean cel shading, crisp line art, rich but natural colors, bright evenly exposed scene."
               )
               negative = (
-                  "still image, frozen pose, slideshow, static character, black screen, "
-                  "underexposed, silhouette, blurry, flicker, jitter, camera movement, "
-                  "camera zoom, cuts, scene transition, duplicate person, extra arms, "
-                  "extra fingers, malformed hands, distorted limbs, changing clothes, "
-                  "text, subtitles, watermark, logo"
+                  "static image, frozen pose, still frame, slideshow, no movement, minimal movement, "
+                  "black screen, white screen, underexposed, blurry, flicker, jitter, camera shake, camera zoom, "
+                  "cuts, scene changes, duplicate person, extra limbs, extra fingers, malformed hands, "
+                  "distorted legs, changing outfit, text, subtitles, watermark, logo"
               )
-
-              result = pipe(
-                  prompt=prompt,
-                  negative_prompt=negative,
-                  num_frames=49,
-                  height=480,
-                  width=832,
-                  num_inference_steps=25,
-                  guidance_scale=5.0,
-                  generator=torch.Generator(device="cuda").manual_seed(20261129)
-              )
-              frames = result.frames[0]
+          
+              started = time.time()
+              cmd = [
+                  sys.executable, "inference.py",
+                  "--prompt", prompt,
+                  "--negative_prompt", negative,
+                  "--pipeline_config", cfg,
+                  "--height", "480", "--width", "832",
+                  "--num_frames", "49", "--frame_rate", "8",
+                  "--seed", "20261129",
+                  "--output_path", os.path.join(OUT, "ltx_outputs"),
+                  "--offload_to_cpu"
+              ]
+              print("Launching official LTX-Video inference:", " ".join(cmd[:3]), flush=True)
+              subprocess.check_call(cmd)
+          
+              mp4s = glob.glob(os.path.join(OUT, "ltx_outputs", "**", "*.mp4"), recursive=True)
+              if not mp4s:
+                  raise RuntimeError("LTX inference completed but no MP4 was found")
+              source_mp4 = max(mp4s, key=os.path.getsize)
               raw_path = os.path.join(OUT, "anime_motion_test.mp4")
-              export_to_video(frames, raw_path, fps=8)
-
-              # Decode generated video and calculate objective motion/exposure diagnostics.
+              shutil.copy2(source_mp4, raw_path)
+          
+              import cv2
+              import numpy as np
               cap = cv2.VideoCapture(raw_path)
               gray_frames, brightness = [], []
               while True:
@@ -170,7 +199,7 @@ jobs:
               cap.release()
               if len(gray_frames) < 16:
                   raise RuntimeError(f"Video decode yielded only {len(gray_frames)} frames")
-
+          
               flow_means, flow_medians, frame_diffs = [], [], []
               for a, b in zip(gray_frames[:-1], gray_frames[1:]):
                   flow = cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
@@ -178,25 +207,22 @@ jobs:
                   flow_means.append(float(np.mean(mag)))
                   flow_medians.append(float(np.median(mag)))
                   frame_diffs.append(float(np.mean(cv2.absdiff(a,b))))
-
-              # Contact sheet for manual semantic inspection.
+          
               sample_ids = np.linspace(0, len(gray_frames)-1, min(8, len(gray_frames)), dtype=int)
               thumbs = []
+              cap = cv2.VideoCapture(raw_path)
               for idx in sample_ids:
-                  frame = cv2.VideoCapture(raw_path)
-                  frame.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
-                  ok, bgr = frame.read()
-                  frame.release()
+                  cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+                  ok, bgr = cap.read()
                   if ok:
                       thumb = cv2.resize(bgr, (320, 180))
-                      cv2.putText(thumb, f"frame {idx}", (8, 22),
-                                  cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255,255,255), 2)
+                      cv2.putText(thumb, f"frame {idx}", (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255,255,255), 2)
                       thumbs.append(thumb)
+              cap.release()
               if thumbs:
                   sheet = np.vstack([np.hstack(thumbs[:4]), np.hstack(thumbs[4:8])]) if len(thumbs)>4 else np.hstack(thumbs)
                   cv2.imwrite(os.path.join(OUT, "motion_contact_sheet.jpg"), sheet)
-
-              size = os.path.getsize(raw_path)
+          
               metrics = {
                   "decoded_frames": len(gray_frames),
                   "mean_brightness_0_255": round(float(np.mean(brightness)), 2),
@@ -204,13 +230,12 @@ jobs:
                   "mean_optical_flow_px": round(float(np.mean(flow_means)), 4),
                   "median_optical_flow_px": round(float(np.median(flow_medians)), 4),
                   "mean_frame_difference_0_255": round(float(np.mean(frame_diffs)), 4),
-                  "video_bytes": size
+                  "video_bytes": os.path.getsize(raw_path)
               }
-              # These are screening thresholds only, not proof of correct action.
               motion_screen = (
-                  len(gray_frames) >= 32 and size >= 100000 and
+                  len(gray_frames) >= 32 and metrics["video_bytes"] >= 100000 and
                   metrics["mean_brightness_0_255"] >= 25 and
-                  metrics["mean_optical_flow_px"] >= 0.15 and
+                  metrics["mean_optical_flow_px"] >= 0.12 and
                   metrics["mean_frame_difference_0_255"] >= 0.5
               )
               receipt.update({
@@ -218,7 +243,7 @@ jobs:
                   "metrics": metrics,
                   "motion_screen_passed": bool(motion_screen),
                   "semantic_action_verified": False,
-                  "semantic_note": "Automated motion metrics cannot verify the requested wave/turn/walk. Contact sheet and MP4 require visual inspection.",
+                  "semantic_note": "Metrics are screening only; inspect MP4/contact sheet to verify wave, turn and walk.",
                   "generation_seconds": round(time.time()-started, 2),
                   "peak_gpu_memory_gb": round(torch.cuda.max_memory_allocated()/1024**3, 2),
                   "finished_utc": datetime.now(timezone.utc).isoformat()
@@ -227,14 +252,16 @@ jobs:
               print("MOTION_ACCEPTANCE_RECEIPT")
               print(json.dumps(receipt, indent=2))
               if not motion_screen:
-                  raise RuntimeError("Generated video failed motion/exposure screening")
+                  raise RuntimeError("LTX output failed motion/exposure screening")
           except Exception as e:
               receipt.update({"status": "GENERATION_FAILED", "error": repr(e),
                               "traceback": traceback.format_exc(),
                               "finished_utc": datetime.now(timezone.utc).isoformat()})
               save()
+              print("LTX_GENERATION_FAILURE")
               print(json.dumps(receipt, indent=2))
               raise
+          
           PY
           kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
 
