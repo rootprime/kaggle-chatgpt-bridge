@@ -1,6 +1,8 @@
 name: Cloudflare FLUX source image + Cloudinary animation
 
 on:
+  issues:
+    types: [opened]
   workflow_dispatch:
     inputs:
       topic:
@@ -15,6 +17,7 @@ permissions:
 
 jobs:
   source-and-animate:
+    if: github.event_name == 'workflow_dispatch' || (github.event.issue.author_association == 'OWNER' && startsWith(github.event.issue.title, '[short]'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -23,7 +26,7 @@ jobs:
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
       CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
-      TOPIC: ${{ inputs.topic }}
+      TOPIC: ${{ github.event_name == 'issues' && github.event.issue.body || inputs.topic }}
       RUN_ID: ${{ github.run_id }}
 
     steps:
