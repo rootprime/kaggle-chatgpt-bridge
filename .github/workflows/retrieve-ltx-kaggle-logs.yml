@@ -1,0 +1,66 @@
+name: Retrieve existing LTX Kaggle diagnostics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/retrieve-ltx-kaggle-logs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  retrieve-logs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: chatgpt-bridge-ltxv-motion-acceptance
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install Kaggle CLI
+        run: python -m pip install --upgrade pip kaggle
+      - name: Configure Kaggle authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          mkdir -p "$HOME/.kaggle"
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+      - name: Retrieve existing kernel status and logs (no GPU submission)
+        shell: bash
+        run: |
+          set +e
+          mkdir -p diagnostics
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          echo "KERNEL_ID=$KERNEL_ID"
+          kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
+          STATUS_RC=$?
+          echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
+          cat diagnostics/status.txt
+          kaggle kernels logs "$KERNEL_ID" > diagnostics/kaggle-kernel.log 2>&1
+          LOG_RC=$?
+          echo "logs_exit_code=$LOG_RC" >> diagnostics/kaggle-kernel.log
+          cat diagnostics/kaggle-kernel.log
+          if [ "$LOG_RC" -ne 0 ]; then
+            echo "Kaggle logs command failed; preserving its exact response."
+          fi
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: existing-ltx-kaggle-diagnostics
+          path: diagnostics/
+          if-no-files-found: error
+          retention-days: 7
