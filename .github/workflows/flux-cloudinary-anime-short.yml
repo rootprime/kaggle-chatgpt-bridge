@@ -128,18 +128,31 @@ jobs:
           set -euo pipefail
           test -s output/source_frame.jpg || { echo 'No source image; stopping before Cloudinary.'; exit 1; }
           python - <<'PY'
-          import subprocess, cv2, json
+          import subprocess, cv2, json, re
           from PIL import Image
           p='output/source_frame.jpg'; im=Image.open(p).convert('RGB')
           if im.size != (720,1280): raise SystemExit(f'Wrong portrait dimensions: {im.size}')
           raw=cv2.imread(p); gray=cv2.cvtColor(raw,cv2.COLOR_BGR2GRAY)
           sharp=float(cv2.Laplacian(gray,cv2.CV_64F).var()); contrast=float(gray.std())
-          ocr=subprocess.run(['tesseract',p,'stdout','--psm','11'],capture_output=True,text=True).stdout.strip()
-          result={'dimensions':im.size,'laplacian_variance':round(sharp,2),'grayscale_stddev':round(contrast,2),'ocr_text':ocr}
+          # Plain OCR text mode hallucinates short strings from anime details.
+          # Only count confident, multi-character word detections.
+          tsv=subprocess.run(['tesseract',p,'stdout','--psm','11','tsv'],capture_output=True,text=True).stdout
+          words=[]
+          for line in tsv.splitlines()[1:]:
+              cols=line.split('\\t')
+              if len(cols)<12: continue
+              try: conf=float(cols[10])
+              except ValueError: continue
+              word=cols[11].strip()
+              if conf>=75 and len(re.sub(r'[^A-Za-z0-9]','',word))>=3:
+                  words.append({'word':word,'confidence':round(conf,1)})
+          result={'dimensions':im.size,'laplacian_variance':round(sharp,2),
+                  'grayscale_stddev':round(contrast,2),'high_confidence_ocr_words':words}
           print(json.dumps(result,indent=2))
           if sharp<18: raise SystemExit('SOURCE REJECTED: too blurry; Cloudinary will not be charged.')
           if contrast<22: raise SystemExit('SOURCE REJECTED: insufficient contrast; Cloudinary will not be charged.')
-          if ocr: raise SystemExit('SOURCE REJECTED: OCR detected possible text; Cloudinary will not be charged.')
+          if len(words)>=2 or (len(words)==1 and words[0]['confidence']>=90):
+              raise SystemExit('SOURCE REJECTED: multiple/high-confidence text detections; Cloudinary will not be charged.')
           PY
       - name: Animate the generated frame with Cloudinary
         shell: bash
