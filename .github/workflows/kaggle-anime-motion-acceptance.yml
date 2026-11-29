@@ -147,20 +147,20 @@ jobs:
               with open(inference_source, "r") as f:
                   inference_code = f.read()
               old_placement = """    transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  text_encoder = text_encoder.to(device)"""
+    vae = vae.to(device)
+    text_encoder = text_encoder.to(device)"""
               new_placement = """    transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  # text_encoder intentionally remains on CPU to fit the T4."""
+    vae = vae.to(device)
+    # text_encoder intentionally remains on CPU to fit the T4."""
               if old_placement not in inference_code:
                   raise RuntimeError("Expected inference component placement block not found")
               inference_code = inference_code.replace(old_placement, new_placement, 1)
               old_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
-                  pipeline = pipeline.to(device)
-                  return pipeline"""
+    pipeline = pipeline.to(device)
+    return pipeline"""
               new_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
-                  # Keep T5 on CPU; transformer and VAE were placed on CUDA above.
-                  return pipeline"""
+    # Keep T5 on CPU; transformer and VAE were placed on CUDA above.
+    return pipeline""
               if old_pipeline_to not in inference_code:
                   raise RuntimeError("Expected inference pipeline.to(device) block not found")
               inference_code = inference_code.replace(old_pipeline_to, new_pipeline_to, 1)
@@ -171,9 +171,9 @@ jobs:
               with open(pipeline_source, "r") as f:
                   pipeline_code = f.read()
               old_encoder_move = """        if self.text_encoder is not None:
-                      self.text_encoder = self.text_encoder.to(self._execution_device)"""
+            self.text_encoder = self.text_encoder.to(self._execution_device)"""
               new_encoder_move = """        if self.text_encoder is not None and not offload_to_cpu:
-                      self.text_encoder = self.text_encoder.to(self._execution_device)"""
+            self.text_encoder = self.text_encoder.to(self._execution_device)""
               if old_encoder_move not in pipeline_code:
                   raise RuntimeError("Expected text encoder execution-device block not found")
               pipeline_code = pipeline_code.replace(old_encoder_move, new_encoder_move, 1)
