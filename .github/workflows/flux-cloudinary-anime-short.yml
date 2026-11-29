@@ -97,7 +97,7 @@ jobs:
                 "extra limbs or malformed hands.")
               url=f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
               r=requests.post(url,headers={'Authorization':'Bearer '+token},
-                json={'prompt':prompt,'steps':4,'seed':24680},timeout=300)
+                json={'prompt':prompt,'steps':4},timeout=300)
               if not r.ok: raise RuntimeError(f'FLUX scene {idx} failed HTTP {r.status_code}: {r.text[:1200]}')
               if 'image/' in r.headers.get('content-type',''):
                   raw=r.content
@@ -223,7 +223,7 @@ jobs:
             'duration_seconds':duration,'dimensions':f"{v['width']}x{v['height']}",'video_codec':v['codec_name'],
             'audio_codec':a['codec_name'],'bytes':int(p['format']['size']),'scene_count':6,
             'narration':'edge-tts en-US-GuyNeural','music':'original locally synthesized ambient bed',
-            'character_continuity':'same repeated character bible and fixed FLUX seed; visual identity still requires human review',
+            'character_continuity':'same repeated character bible and repeated character bible; visual identity still requires human review',
             'visual_review_required':True,'probe':p}
           Path('output/final_report.json').write_text(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))
           PY
