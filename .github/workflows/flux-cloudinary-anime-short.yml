@@ -71,22 +71,25 @@ jobs:
           import os, json, base64, requests
           from pathlib import Path
           from PIL import Image
-          topic = os.environ["TOPIC"].strip()
+          topic = next((line.strip() for line in os.environ["TOPIC"].splitlines() if line.strip()), "Earn using AI agents in 2027")[:180]
           prompt = (
-            "Create one premium cinematic anime feature-film still, portrait-oriented composition inside a vast "
-            "abandoned underground botanical conservatory. Main subject: one young adult android, androgynous "
-            "human appearance, expressive natural face, short dark hair, wearing a simple weathered cream field "
-            "jacket. Medium close-up, subject centered and occupying the middle 60 percent of the frame, face and "
-            "both hands clearly visible. The android holds a small luminous green seed in one open palm and looks "
-            "at it with quiet wonder. Around the seed, one delicate living vine begins to unfurl. Background: "
-            "ancient glass dome arches, moss-covered stone, hanging roots, bioluminescent flowers, soft floating "
-            "spores, deep atmospheric perspective. Story premise: " + topic + ". "
-            "Ultra-detailed theatrical Japanese anime realism, sophisticated 2.5D anime rendering, believable "
-            "human anatomy, subtle hand-painted linework, physically convincing skin and fabric textures, nuanced "
-            "facial expression, cinematic volumetric lighting, rich but restrained emerald and warm ivory palette, "
-            "shallow depth of field, professional film composition, high detail. "
-            "Absolutely no writing, no text, no letters, no numbers, no glyphs, no signage, no logos, no watermark, "
-            "no interface, no borders, no collage, no extra people, no extra limbs, no malformed hands."
+            "Create one premium cinematic anime feature-film still, portrait 9:16, in a sophisticated "
+            "AI automation studio at night. Main subject: one unmistakably mature 35-year-old adult male "
+            "founder, visibly adult facial structure, subtle natural stubble, mature proportions, confident "
+            "focused expression, wearing a dark tailored jacket over a simple shirt. He stands at a large "
+            "curved glass operations wall where several elegant luminous workflow streams connect business "
+            "systems, research, customer operations and content production; small autonomous robotic agents "
+            "work at separate stations in the background. A single bright central workflow converges into "
+            "a stream of completed client deliverables and abstract revenue growth represented only by "
+            "non-textual light patterns, no currency symbols or readable interface. The founder gestures "
+            "toward the completed system as the camera frames him heroically. Premium cinematic depth, "
+            "believable adult anatomy, sophisticated Japanese anime realism with high-end 2.5D rendering, "
+            "subtle hand-painted linework, realistic skin and fabric texture, precise hands, dramatic "
+            "volumetric lighting, deep navy and warm amber palette, crisp focus, rich environmental detail. "
+            "All people must be clearly mature adults age 30 or older; no children, teenagers, youthful faces, "
+            "school uniforms, childlike proportions or ambiguous-age characters. No writing, text, letters, "
+            "numbers, glyphs, signage, logos, watermark, interface text, borders, collage, extra limbs or "
+            "malformed hands. Topic: " + topic + "."
           )
           if len(prompt) > 2048:
               raise RuntimeError(f"FLUX prompt exceeds 2048 characters: {len(prompt)}")
