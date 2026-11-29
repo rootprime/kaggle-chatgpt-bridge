@@ -1,0 +1,188 @@
+name: Hugging Face ZeroGPU - Anime YouTube Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic for the anime short"
+        required: true
+        type: string
+        default: "A lone android discovers a forgotten garden beneath a neon city"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/zerogpu-anime-short.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  generate-short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TOPIC: ${{ github.event.inputs.topic || 'A lone android discovers a forgotten garden beneath a neon city' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade gradio_client huggingface_hub pillow
+
+      - name: Generate connected anime scenes on LTX-2.3 ZeroGPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python - <<'PY'
+          import os, json, time, subprocess, glob
+          from pathlib import Path
+          from gradio_client import Client, handle_file
+
+          topic = os.environ["TOPIC"].strip()
+          token = os.environ.get("HF_TOKEN") or None
+          report = {
+              "provider": "Hugging Face ZeroGPU",
+              "space": "Lightricks/LTX-2-3",
+              "model": "LTX-2.3 Distilled 22B",
+              "topic": topic,
+              "format": "vertical 9:16 YouTube Short",
+              "scenes": [],
+              "status": "STARTED"
+          }
+          Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+
+          print("Connecting to the official Lightricks Space...")
+          client = Client("Lightricks/LTX-2-3", token=token, verbose=True)
+          print("Space API:")
+          client.view_api()
+
+          scene_specs = [
+              ("Opening / world establishment",
+               f"Create the opening shot of a cinematic anime story about: {topic}. "
+               "Show a striking, instantly readable visual metaphor for the topic. "
+               "One memorable young adult protagonist, expressive face, detailed clothing, rich environment. "
+               "Slow deliberate camera push-in, atmospheric depth, physically coherent movement. "
+               "Ultra-detailed premium theatrical anime realism, realistic materials and lighting, "
+               "beautifully composed vertical frame, no text, no subtitles, no watermark."),
+              ("Main action",
+               f"Continue the same story and visual world about: {topic}. "
+               "Keep the protagonist, face, hairstyle, outfit, and color palette consistent with the supplied first frame. "
+               "Show a clear, dynamic action that communicates the central idea of the topic. "
+               "Natural body mechanics, expressive movement, cinematic camera tracking, "
+               "ultra-detailed theatrical anime realism, realistic lighting and materials, vertical composition, "
+               "no text, no subtitles, no watermark."),
+              ("Final reveal",
+               f"Complete the same cinematic anime story about: {topic}. "
+               "Preserve the exact protagonist and visual continuity from the supplied first frame. "
+               "Deliver a memorable visual reveal and a decisive final pose, with subtle environmental motion. "
+               "Elegant camera settle, emotionally striking composition, premium ultra-realistic anime film look, "
+               "vertical composition, no text, no subtitles, no watermark.")
+          ]
+
+          clips = []
+          previous_frame = None
+          started = time.time()
+
+          for idx, (label, scene_prompt) in enumerate(scene_specs, 1):
+              print(f"\n=== Scene {idx}/3: {label} ===", flush=True)
+              image_input = handle_file(previous_frame) if previous_frame else None
+              result = client.predict(
+                  image_input,
+                  scene_prompt,
+                  2.0,
+                  False,
+                  20261129 + idx,
+                  False,
+                  768,
+                  512,
+                  api_name="/generate_video"
+              )
+              if isinstance(result, (list, tuple)):
+                  video_path = result[0]
+                  returned_seed = result[1] if len(result) > 1 else None
+              else:
+                  video_path, returned_seed = result, None
+              if not video_path or not os.path.isfile(str(video_path)):
+                  raise RuntimeError(f"Scene {idx}: Space returned no downloadable video: {result!r}")
+              local_clip = f"output/scene_{idx}.mp4"
+              subprocess.run(["cp", str(video_path), local_clip], check=True)
+              clips.append(local_clip)
+
+              frame_path = f"output/scene_{idx}_last_frame.jpg"
+              subprocess.run([
+                  "ffmpeg", "-y", "-sseof", "-0.08", "-i", local_clip,
+                  "-frames:v", "1", "-q:v", "2", frame_path
+              ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+              if not os.path.isfile(frame_path) or os.path.getsize(frame_path) < 1000:
+                  raise RuntimeError(f"Scene {idx}: could not extract continuity frame")
+              previous_frame = frame_path
+
+              report["scenes"].append({
+                  "scene": idx, "label": label, "video_bytes": os.path.getsize(local_clip),
+                  "seed": returned_seed, "continuity_frame": frame_path
+              })
+              Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+
+          # Concatenate the three generated shots, preserving the model's audio.
+          concat_file = Path("output/concat.txt")
+          concat_file.write_text("".join(f"file '{Path(p).resolve()}'\n" for p in clips))
+          subprocess.run([
+              "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_file),
+              "-c", "copy", "output/stitched_source.mp4"
+          ], check=True)
+
+          # Convert to a standard 1080x1920 vertical delivery file.
+          subprocess.run([
+              "ffmpeg", "-y", "-i", "output/stitched_source.mp4",
+              "-vf", "scale=1280:1920:flags=lanczos,crop=1080:1920,setsar=1,format=yuv420p",
+              "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+              "output/final_short.mp4"
+          ], check=True)
+
+          probe = subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries",
+              "format=duration,size:stream=codec_type,width,height,r_frame_rate",
+              "-of", "json", "output/final_short.mp4"
+          ], text=True)
+          probe_data = json.loads(probe)
+          video_stream = next(s for s in probe_data["streams"] if s["codec_type"] == "video")
+          duration = float(probe_data["format"]["duration"])
+          size = int(probe_data["format"]["size"])
+          if (video_stream.get("width"), video_stream.get("height")) != (1080, 1920):
+              raise RuntimeError("Final video is not 1080x1920")
+          if duration < 5 or duration > 60 or size < 100000:
+              raise RuntimeError(f"Final video failed basic validation: duration={duration}, bytes={size}")
+
+          report.update({
+              "status": "GENERATED_AND_VALIDATED",
+              "duration_seconds": round(duration, 2),
+              "dimensions": "1080x1920",
+              "file_bytes": size,
+              "generation_and_edit_seconds": round(time.time() - started, 2),
+              "output": "output/final_short.mp4",
+              "note": "Visual motion and story continuity still require human review; automated checks verify file integrity and format only."
+          })
+          Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Upload finished Short and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerogpu-anime-youtube-short
+          path: |
+            output/final_short.mp4
+            output/generation_report.json
+            output/scene_*.mp4
+            output/scene_*_last_frame.jpg
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
