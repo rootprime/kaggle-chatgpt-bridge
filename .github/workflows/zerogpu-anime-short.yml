@@ -186,14 +186,16 @@ jobs:
               cap = cv2.VideoCapture(clip_path)
               previous = None
               diffs = []
+              last_bucket = -1
               while True:
                   ok, frame = cap.read()
                   if not ok:
                       break
                   # Sample roughly 4 frames/sec to measure actual temporal change.
                   pos = cap.get(cv2.CAP_PROP_POS_MSEC)
-                  if int(pos // 250) != getattr(cap, "_last_bucket", -1):
-                      cap._last_bucket = int(pos // 250)
+                  bucket = int(pos // 250)
+                  if bucket != last_bucket:
+                      last_bucket = bucket
                       gray = cv2.cvtColor(cv2.resize(frame, (160, 240)), cv2.COLOR_BGR2GRAY)
                       if previous is not None:
                           diffs.append(float(cv2.absdiff(previous, gray).mean()))
