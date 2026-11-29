@@ -45,6 +45,12 @@ jobs:
           mkdir -p diagnostics
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           echo "KERNEL_ID=$KERNEL_ID"
+          echo "=== MY KERNELS LIST ==="
+          kaggle kernels list -m -p 1 > diagnostics/my-kernels.txt 2>&1
+          LIST_RC=$?
+          echo "list_exit_code=$LIST_RC" >> diagnostics/my-kernels.txt
+          cat diagnostics/my-kernels.txt
+          echo "=== TARGET KERNEL STATUS ==="
           kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
           STATUS_RC=$?
           echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
