@@ -130,12 +130,41 @@ jobs:
                "inputs": d.get("inputs"), "outputs": d.get("outputs")}
               for d in candidates
           ]))
+          component_map = {str(x.get("id")): x for x in sp.cfg.get("components", [])}
+          if len(candidates) == 1:
+              schema = []
+              for position, component_id in enumerate(candidates[0].get("inputs", [])):
+                  component = component_map.get(str(component_id), {})
+                  schema.append({
+                      "position": position,
+                      "component_id": component_id,
+                      "type": component.get("type"),
+                      "props": component.get("props"),
+                      "component": component
+                  })
+              print("LIVE INPUT COMPONENT SCHEMA:", json.dumps(schema, default=str))
+              print("LIVE OUTPUT COMPONENT SCHEMA:", json.dumps([
+                  component_map.get(str(i), {}) for i in candidates[0].get("outputs", [])
+              ], default=str))
           if len(candidates) != 1:
               raise RuntimeError(
                   "Expected exactly one 9-input/2-output video generation dependency; "
                   f"found {len(candidates)}. No inference was submitted."
               )
           generate_dep = candidates[0]
+          print("PREFLIGHT ONLY: endpoint schema captured; no image upload or GPU inference submitted.")
+          report.update({
+              "status": "PREFLIGHT_COMPLETE",
+              "replica": sp.replica,
+              "dependency": {
+                  "id": generate_dep.get("id"),
+                  "api_name": generate_dep.get("api_name"),
+                  "inputs": generate_dep.get("inputs"),
+                  "outputs": generate_dep.get("outputs")
+              }
+          })
+          Path("output/evaluation_report.json").write_text(json.dumps(report, indent=2))
+          raise SystemExit(0)
           print("Connected to public Space; pinned replica:", sp.replica)
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
