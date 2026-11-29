@@ -62,36 +62,45 @@ jobs:
           client.view_api()
 
           scene_specs = [
-              ("Opening / world establishment",
-               f"Create the opening shot of a cinematic anime story about: {topic}. "
-               "Establish one specific protagonist and a visually rich world in a single readable composition. "
-               "The protagonist must be visibly alive and moving: breathing, cloth and hair responding to wind, "
-               "eyes tracking something off-screen; camera performs a slow forward dolly. "
-               "Premium hand-crafted theatrical anime with near-photoreal materials, nuanced skin, "
-               "complex cinematic lighting, volumetric atmosphere, fine environmental detail. "
-               "Absolutely no writing of any kind: no letters, words, numbers, pseudo-writing, glyphs, "
-               "signage, labels, logos, subtitles, UI, or watermark. Keep all surfaces free of text."),
-              ("Main action",
-               f"Continue the same story and visual world about: {topic}. "
-               "Keep the protagonist, face, hairstyle, outfit, and color palette consistent with the supplied first frame. "
-               "Show a clearly different shot and a decisive physical action that advances the story: "
-               "the protagonist runs, reaches, opens, turns, lifts, or interacts with the central object "
-               "in a way that makes the topic visually understandable. The action must change the pose "
-               "and spatial arrangement from the opening; visible camera tracking and environmental motion. "
-               "Preserve the same face, hair, outfit and color palette from the supplied frame. "
-               "Premium theatrical anime realism, believable anatomy and physics, detailed materials and lighting. "
-               "Absolutely no writing, letters, words, numbers, pseudo-glyphs, signage, labels, logos, "
-               "subtitles, UI, or watermark."),
-              ("Final reveal",
+              ("Opening / character introduction",
+               f"Create the opening shot of a premium Japanese animated feature film about: {topic}. "
+               "A lone android with a clearly visible expressive face, short dark hair, and a weathered cream field jacket "
+               "stands inside a vast abandoned subterranean botanical conservatory. The android occupies 40 percent "
+               "of the vertical frame, shown in a cinematic medium close-up, not a tiny distant figure. "
+               "A single luminous seed rests in the android's open palm; the android slowly looks down as a living vine "
+               "moves toward it. Background: enormous glass arches, dense moss, hanging roots, bioluminescent flowers, "
+               "soft drifting spores. The environment is organic and ancient. Absolutely no city streets, billboards, "
+               "shopfronts, signs, posters, labels, screens, books, writing, letters, numbers, symbols, glyphs, logos, "
+               "subtitles, UI, or watermark. No objects that could contain text. "
+               "High-end Japanese theatrical anime realism: finely rendered human anatomy, subtle painterly linework, "
+               "realistic fabric and skin materials, rich cinematic lighting, restrained color grading, "
+               "detailed hand-painted background, elegant composition. Not western cartoon, not chibi, not flat vector art. "
+               "Slow controlled camera push-in; visible breathing, eye movement, hair and fabric motion."),
+              ("Main action / decisive movement",
+               f"Continue the exact same cinematic anime story about: {topic}. "
+               "Use the supplied first frame as the identity and composition reference. Preserve the android's exact "
+               "face, short dark hair, cream field jacket, proportions and color palette. In a new medium shot, "
+               "the android steps forward and places the luminous seed into a cracked stone basin; roots rapidly "
+               "unfurl around the hand and small flowers open. The character must be large and readable in frame, "
+               "with a clearly different pose and visible full-body movement. Background remains the same organic "
+               "underground conservatory: glass arches, moss, hanging roots, bioluminescent plants. "
+               "No cityscape, buildings with signs, billboards, shopfronts, screens, posters, labels, books, "
+               "writing, letters, numbers, symbols, glyphs, logos, subtitles, UI, or watermark. "
+               "High-end Japanese theatrical anime realism, believable anatomy and physics, painterly fine detail, "
+               "natural cinematic lighting, realistic fabric movement, not western cartoon, not chibi. "
+               "Camera tracks laterally with the character; leaves and spores move independently."),
+              ("Final reveal / emotional payoff",
                f"Complete the same cinematic anime story about: {topic}. "
-               "Preserve the exact protagonist and visual continuity from the supplied first frame. "
-               "Deliver a visible story payoff: reveal the consequence of the protagonist's action in a new composition, "
-               "with a strong emotional reaction and a final image that could not be mistaken for the opening. "
-               "Use a controlled camera arc or pull-back; animate hair, fabric, particles and environmental elements. "
-               "Preserve character identity and costume exactly. Premium theatrical anime realism, "
-               "physically grounded lighting and materials. Absolutely no writing, letters, words, numbers, "
-               "pseudo-glyphs, signage, labels, logos, subtitles, UI, or watermark.")
-          ]
+               "Preserve the exact android identity, face, hair, jacket and visual palette from the supplied first frame. "
+               "Reveal the consequence: the barren conservatory transforms into a vast thriving underground garden, "
+               "soft dawn-like light pours through the glass dome, luminous flowers bloom in waves. "
+               "The android is in the foreground, large enough to read the emotional expression, slowly raises its head "
+               "and gives a subtle look of wonder. This must be a clearly new composition and emotional payoff, "
+               "not a repeat of the opening. Organic environment only: no city streets, billboards, signs, posters, "
+               "screens, labels, books, writing, letters, numbers, symbols, glyphs, logos, subtitles, UI, or watermark. "
+               "High-end Japanese theatrical anime realism, detailed painterly background, believable anatomy, "
+               "subtle expressive face, volumetric light, rich but controlled color, not western cartoon, not chibi. "
+               "Slow camera pull-back revealing the scale of the garden; animate petals, roots, spores and fabric.")
 
           clips = []
           previous_frame = None
