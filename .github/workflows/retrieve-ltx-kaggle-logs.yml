@@ -16,7 +16,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-ltxv-motion-acceptance
+      KERNEL_SLUG: chatgpt-ltx-video-motion-acceptance
     steps:
       - name: Set up Python
         uses: actions/setup-python@v6
