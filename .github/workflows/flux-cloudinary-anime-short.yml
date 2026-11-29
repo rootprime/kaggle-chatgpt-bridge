@@ -30,9 +30,33 @@ jobs:
       - name: Install image and video tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade requests pillow
+          sudo apt-get install -y ffmpeg tesseract-ocr
+          python -m pip install --upgrade requests pillow opencv-python-headless
 
+      - name: Preflight daily Workers AI neuron budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, datetime, requests
+          account=os.environ['CLOUDFLARE_ACCOUNT_ID']; token=os.environ['CLOUDFLARE_API_TOKEN']
+          today=datetime.datetime.now(datetime.timezone.utc).date(); tomorrow=today+datetime.timedelta(days=1)
+          query='''query Usage($account: String!, $from: Date!, $to: Date!) { viewer { accounts(filter: {accountTag: $account}) { aiInferenceAdaptiveGroups(limit: 100, filter: {date_geq: $from, date_lt: $to}) { sum { totalNeurons } dimensions { modelId date } } } } }'''
+          r=requests.post('https://api.cloudflare.com/client/v4/graphql',headers={'Authorization':'Bearer '+token},
+            json={'query':query,'variables':{'account':account,'from':str(today),'to':str(tomorrow)}},timeout=60)
+          if not r.ok: raise SystemExit('Budget check failed closed; token needs Account Analytics: Read. '+r.text[:1500])
+          data=r.json()
+          if data.get('errors'): raise SystemExit('Budget GraphQL failed closed: '+json.dumps(data['errors'])[:1500])
+          groups=data['data']['viewer']['accounts'][0]['aiInferenceAdaptiveGroups']
+          used=sum(float(x.get('sum',{}).get('totalNeurons') or 0) for x in groups)
+          # Conservative estimate: 70 neurons for one 4-step FLUX image.
+          estimate=70.0; cap=10000.0
+          report={'utc_date':str(today),'neurons_used_today':used,'free_daily_cap':cap,
+                  'estimated_request_neurons':estimate,'remaining_before_request':max(0,cap-used)}
+          print(json.dumps(report,indent=2))
+          open('neuron_budget.json','w').write(json.dumps(report,indent=2))
+          if used+estimate>cap: raise SystemExit('Daily free neuron allocation insufficient; stopping before inference.')
+          PY
       - name: Generate a clean cinematic source frame with FLUX.1 schnell
         shell: bash
         run: |
@@ -65,7 +89,7 @@ jobs:
               raise RuntimeError(f"FLUX prompt exceeds 2048 characters: {len(prompt)}")
           url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
           r = requests.post(url, headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]},
-                            json={"prompt": prompt}, timeout=300)
+                            json={"prompt": prompt, "steps": 4}, timeout=300)
           if not r.ok:
               raise RuntimeError(f"Cloudflare FLUX failed: HTTP {r.status_code}: {r.text[:3000]}")
           ctype = r.headers.get("content-type", "")
@@ -98,10 +122,30 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
 
+      - name: Reject source images with text or obvious image defects
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s output/source_frame.jpg || { echo 'No source image; stopping before Cloudinary.'; exit 1; }
+          python - <<'PY'
+          import subprocess, cv2, json
+          from PIL import Image
+          p='output/source_frame.jpg'; im=Image.open(p).convert('RGB')
+          if im.size != (720,1280): raise SystemExit(f'Wrong portrait dimensions: {im.size}')
+          raw=cv2.imread(p); gray=cv2.cvtColor(raw,cv2.COLOR_BGR2GRAY)
+          sharp=float(cv2.Laplacian(gray,cv2.CV_64F).var()); contrast=float(gray.std())
+          ocr=subprocess.run(['tesseract',p,'stdout','--psm','11'],capture_output=True,text=True).stdout.strip()
+          result={'dimensions':im.size,'laplacian_variance':round(sharp,2),'grayscale_stddev':round(contrast,2),'ocr_text':ocr}
+          print(json.dumps(result,indent=2))
+          if sharp<18: raise SystemExit('SOURCE REJECTED: too blurry; Cloudinary will not be charged.')
+          if contrast<22: raise SystemExit('SOURCE REJECTED: insufficient contrast; Cloudinary will not be charged.')
+          if ocr: raise SystemExit('SOURCE REJECTED: OCR detected possible text; Cloudinary will not be charged.')
+          PY
       - name: Animate the generated frame with Cloudinary
         shell: bash
         run: |
           set -euo pipefail
+          test -s output/source_frame.jpg || { echo "Source QC failed; refusing Cloudinary spend."; exit 1; }
           test -n "$CLOUDINARY_CLOUD_NAME" || { echo "Missing CLOUDINARY_CLOUD_NAME secret"; exit 1; }
           test -n "$CLOUDINARY_API_KEY" || { echo "Missing CLOUDINARY_API_KEY secret"; exit 1; }
           test -n "$CLOUDINARY_API_SECRET" || { echo "Missing CLOUDINARY_API_SECRET secret"; exit 1; }
@@ -175,6 +219,7 @@ jobs:
           path: |
             output/source_frame.jpg
             output/source_report.json
+            neuron_budget.json
             output/final_candidate.mp4
             output/final_sample.jpg
             output/final_report.json
