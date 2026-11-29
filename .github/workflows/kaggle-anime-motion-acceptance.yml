@@ -1,4 +1,5 @@
 name: Kaggle Bridge - Anime Motion Acceptance
+# Retry after CogVideoX produced 49 identical white frames; use Wan 2.1 1.3B with hard motion screening.
 
 on:
   push:
