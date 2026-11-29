@@ -1,0 +1,140 @@
+name: LTX-2.5 cinematic I2V probe
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Short scene concept"
+        required: true
+        type: string
+        default: "The founder activates a luminous network of autonomous AI agents"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ltx25-i2v:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 TEST]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'The founder activates a luminous network of autonomous AI agents' }}
+
+    steps:
+      - name: Install media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade huggingface_hub gradio_client pillow requests
+
+      - name: Preflight authenticated ZeroGPU quota
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import get_zero_gpu_quota
+          token=os.environ.get("HF_TOKEN")
+          if not token:
+              raise SystemExit("HF_TOKEN is missing; no request submitted.")
+          q=get_zero_gpu_quota(token=token)
+          remaining=int(q.remaining)
+          print(f"Authenticated ZeroGPU quota: {remaining}s remaining; resets_at={q.resets_at}")
+          # LTX-2.5 Space estimates a minimum 60s reservation for a short 512x768 clip.
+          if remaining < 75:
+              raise SystemExit(f"Safe stop: {remaining}s remains; require at least 75s headroom.")
+          PY
+
+      - name: Generate reference frame and animate with LTX-2.5
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          python - <<'PY'
+          import os, json, shutil, time, subprocess
+          from pathlib import Path
+          import requests, base64
+          from PIL import Image
+          from gradio_client import Client, handle_file
+          topic=next((x.strip() for x in os.environ["TOPIC"].splitlines() if x.strip()),"The founder activates a luminous network of autonomous AI agents")[:500]
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; token=os.environ["CLOUDFLARE_API_TOKEN"]
+          prompt=("Vertical 9:16 premium Japanese anime feature-film frame. The SAME recurring mature 35-year-old male technology founder, "
+            "angular adult face, defined jaw, dark swept-back hair, subtle short stubble, focused intelligent eyes, charcoal tailored "
+            "jacket and black crew-neck. He stands in a sophisticated high-rise operations studio at night, with a luminous network "
+            "of autonomous AI agents suspended behind him. Deep navy and restrained amber cinematic lighting, detailed painterly "
+            "realism, adult proportions, expressive face, natural hands, no text, no typography, no logos, no watermark. "+topic)
+          endpoint=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+          r=requests.post(endpoint,headers={"Authorization":"Bearer "+token},json={"prompt":prompt,"steps":4},timeout=300)
+          if not r.ok: raise RuntimeError(f"FLUX reference image failed HTTP {r.status_code}: {r.text[:1000]}")
+          payload=r.json(); encoded=(payload.get("result") or {}).get("image")
+          if not encoded: raise RuntimeError("FLUX returned no image payload: "+str(payload)[:800])
+          Path("output/reference.png").write_bytes(base64.b64decode(encoded))
+          im=Image.open("output/reference.png").convert("RGB")
+          # Portrait conditioning at 512x768, preserving the subject rather than stretching.
+          w,h=im.size
+          target=2/3
+          if w/h>target:
+              nw=int(h*target); x=(w-nw)//2; im=im.crop((x,0,x+nw,h))
+          else:
+              nh=int(w/target); y=(h-nh)//2; im=im.crop((0,y,w,y+nh))
+          im.resize((512,768),Image.Resampling.LANCZOS).save("output/reference.png")
+
+          client=Client("Lightricks/LTX-2.5",token=os.environ["HF_TOKEN"],httpx_kwargs={"timeout":900})
+          print("Live Space API schema:")
+          client.view_api()
+          motion=("One continuous cinematic shot. Preserve the exact same founder identity, face, hairstyle and clothing from the reference. "
+            "He slowly turns toward the luminous autonomous-agent network; his eyes track the lights, he raises his right hand and "
+            "naturally opens his fingers as fine streams of light connect behind him. Subtle breathing, shoulder movement, realistic "
+            "hand articulation, hair and jacket respond to a gentle studio airflow. Slow controlled camera push-in, volumetric city "
+            "light, fluid natural movement, stable anatomy and facial identity. No cuts, no text, no letters. "+topic)
+          started=time.time()
+          job=client.submit(motion,handle_file("output/reference.png"),768,512,3.0,42,"conv",False,False,False,api_name="/run")
+          result=job.result()
+          print("LTX result:",repr(result)[:2000])
+          video_path=result[0] if isinstance(result,(tuple,list)) else result
+          if isinstance(video_path,dict):
+              video_path=video_path.get("path") or video_path.get("url")
+          if not video_path or not Path(str(video_path)).exists():
+              raise RuntimeError("LTX returned no locally retrievable video file: "+repr(result)[:1200])
+          shutil.copyfile(str(video_path),"output/ltx25_raw.mp4")
+          subprocess.run(["ffmpeg","-y","-i","output/ltx25_raw.mp4","-vf",
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p",
+            "-r","24","-c:v","libx264","-preset","medium","-crf","19","-c:a","aac","-b:a","192k",
+            "-movflags","+faststart","output/ltx25_candidate.mp4"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+            "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate",
+            "-of","json","output/ltx25_candidate.mp4"],text=True))
+          streams=probe["streams"]; v=next(s for s in streams if s["codec_type"]=="video")
+          a=next((s for s in streams if s["codec_type"]=="audio"),None)
+          duration=float(probe["format"]["duration"])
+          assert v["codec_name"]=="h264" and (v["width"],v["height"])==(1080,1920)
+          assert 2.0<=duration<=4.5
+          subprocess.run(["ffmpeg","-y","-ss",str(min(1.5,duration/2)),"-i","output/ltx25_candidate.mp4",
+            "-frames:v","1","output/ltx25_sample.jpg"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={"status":"GENERATED_METADATA_VALIDATED","model":"Lightricks/LTX-2.5","space":"Lightricks/LTX-2.5",
+            "topic":topic,"duration_seconds":duration,"dimensions":"1080x1920","video_codec":v["codec_name"],
+            "audio_codec":a["codec_name"] if a else None,"bytes":int(probe["format"]["size"]),
+            "generation_elapsed_seconds":round(time.time()-started,2),
+            "native_audio":bool(a),"method":"single-pass image-to-video with native synchronized audio; not 2.5D pan/zoom",
+            "visual_identity_review_required":True}
+          Path("output/ltx25_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Upload LTX-2.5 candidate and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx25-cinematic-probe
+          path: |
+            output/ltx25_candidate.mp4
+            output/ltx25_raw.mp4
+            output/reference.png
+            output/ltx25_sample.jpg
+            output/ltx25_report.json
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
