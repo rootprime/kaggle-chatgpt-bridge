@@ -25,7 +25,7 @@ jobs:
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
       CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'A lone android discovers a glowing seed in an abandoned underground botanical garden' }}
+      TOPIC: ${{ github.event.inputs.topic || 'A lone android discovers a glowing seed in an abandoned underground botanical garden' }}
 
     steps:
       - name: Checkout
@@ -110,17 +110,17 @@ jobs:
           print("Source image uploaded. Cloudinary asset ID:", asset_id)
 
           prompt = (
-              "Animate this exact source image as one continuous premium Japanese theatrical anime shot. "
-              + topic + ". Preserve the android's exact face, short dark hair, cream field jacket, body "
-              "proportions, color palette, and the original environment. The android slowly raises its "
-              "eyes toward the glowing seed, then deliberately opens its near hand. A fine living green "
-              "tendril unfurls around the seed and tiny spores drift through the air. Show clear eye "
-              "tracking, natural finger articulation, subtle breathing, hair and jacket movement. "
-              "Slow cinematic camera push-in, layered depth, volumetric light, rich restrained color "
-              "grading, detailed theatrical anime rendering. Keep the character large and readable. "
-              "One continuous shot, no cuts, no scene change, no text, no letters, no symbols, no logos, "
-              "no subtitles, no watermark."
+              "Animate this source image as one continuous cinematic anime shot. "
+              + topic + ". Preserve the android's face, dark hair, cream jacket, proportions, "
+              "palette and setting. The android slowly lifts its eyes toward the glowing seed, "
+              "then opens its near hand. A green tendril unfurls around the seed; tiny spores drift. "
+              "Show readable eye tracking, natural finger motion, subtle breathing, and moving hair "
+              "and fabric. Use a slow camera push-in, layered depth and volumetric light. "
+              "Keep the character large and consistent. No cuts, scene changes, text, symbols, "
+              "logos or watermark."
           )
+          if len(prompt) > 1000:
+              raise RuntimeError(f"Prompt exceeds Cloudinary's 1000-character limit: {len(prompt)}")
           base = f"https://api.cloudinary.com/v2/video/{cloud}/image_to_video/generate"
           auth = (api_key, api_secret)
           payload = {
