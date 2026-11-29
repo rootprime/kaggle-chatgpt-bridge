@@ -171,7 +171,7 @@ jobs:
           import requests
           cloud=os.environ["CLOUDINARY_CLOUD_NAME"]; key=os.environ["CLOUDINARY_API_KEY"]
           secret=os.environ["CLOUDINARY_API_SECRET"]; run=os.environ["RUN_ID"]
-          topic=os.environ["TOPIC"].strip()
+          topic=next((line.strip() for line in os.environ["TOPIC"].splitlines() if line.strip()), "AI agents in 2027")[:180]
           public_id=f"automation-tests/flux-source-{run}"
           timestamp=int(time.time())
           params={"public_id":public_id,"timestamp":timestamp}
@@ -183,13 +183,12 @@ jobs:
           if not up.ok: raise RuntimeError(f"Cloudinary image upload failed HTTP {up.status_code}: {up.text[:2500]}")
           asset=up.json().get("asset_id")
           if not asset: raise RuntimeError("Cloudinary upload response missing asset_id")
-          prompt=("Animate this exact image as one continuous cinematic anime shot. " + topic +
-            ". Preserve the subject's face, hairstyle, cream jacket, proportions and environment exactly. "
-            "The android's eyes track the glowing seed, then the fingers of the near hand slowly open. "
-            "The tiny green vine unfurls naturally around the seed; a few spores drift past the lens. "
-            "Show subtle breathing, small hair and fabric movement, clear finger articulation and a slow camera push-in. "
-            "Maintain identity and composition. No cuts, no scene changes, no text, no symbols, no logos, no watermark.")
-          if len(prompt)>1000: raise RuntimeError(f"Cloudinary prompt exceeds 1000 chars: {len(prompt)}")
+          prompt=(
+            "Animate this exact image as a continuous cinematic anime shot about: " + topic +
+            ". Preserve the character identity, face, clothing and setting. Add natural eye movement, breathing, " 
+            "subtle hand and finger motion, moving hair and fabric, environmental motion and a slow camera push-in. " 
+            "Keep composition coherent. No cuts, scene changes, text, symbols, logos or watermark.")
+          if len(prompt)>1000: raise RuntimeError(f"Cloudinary prompt exceeds 1000 chars after topic clipping: {len(prompt)}")
           base=f"https://api.cloudinary.com/v2/video/{cloud}/image_to_video/generate"
           payload={"image_asset_id":asset,"prompt":prompt,"duration":4,"resolution":"720p",
                    "aspect_ratio":"9:16","generate_audio":False,
