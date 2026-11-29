@@ -139,34 +139,41 @@ jobs:
               with open(source, "w") as f:
                   f.write(code)
 
-              # Keep the large T5 text encoder on CPU. The upstream pipeline's
-              # --offload_to_cpu flag only offloads it AFTER encoding, too late
-              # for a 16 GB T4 when all three model components are first moved to CUDA.
+              # Keep the large T5 encoder resident on CPU on a 16 GB T4.
+              # Its input tokens stay on CPU; encode_prompt returns embeddings on the
+              # requested execution device. Never call pipeline.to(device), which
+              # recursively moves every registered component.
+              inference_source = "ltx_video/inference.py"
+              with open(inference_source, "r") as f:
+                  inference_code = f.read()
+              old_placement = """    transformer = transformer.to(device)
+                  vae = vae.to(device)
+                  text_encoder = text_encoder.to(device)"""
+              new_placement = """    transformer = transformer.to(device)
+                  vae = vae.to(device)
+                  # text_encoder intentionally remains on CPU to fit the T4."""
+              if old_placement not in inference_code:
+                  raise RuntimeError("Expected inference component placement block not found")
+              inference_code = inference_code.replace(old_placement, new_placement, 1)
+              old_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
+                  pipeline = pipeline.to(device)
+                  return pipeline"""
+              new_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
+                  # Keep T5 on CPU; transformer and VAE were placed on CUDA above.
+                  return pipeline"""
+              if old_pipeline_to not in inference_code:
+                  raise RuntimeError("Expected inference pipeline.to(device) block not found")
+              inference_code = inference_code.replace(old_pipeline_to, new_pipeline_to, 1)
+              with open(inference_source, "w") as f:
+                  f.write(inference_code)
+
               pipeline_source = "ltx_video/pipelines/pipeline_ltx_video.py"
               with open(pipeline_source, "r") as f:
                   pipeline_code = f.read()
-              old_move = """                  transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  text_encoder = text_encoder.to(device)"""
-              new_move = """                  transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  # text_encoder intentionally stays on CPU; embeddings are copied to CUDA."""
-              if old_move not in pipeline_code:
-                  raise RuntimeError("Expected pipeline component placement block not found")
-              pipeline_code = pipeline_code.replace(old_move, new_move, 1)
-              old_pipeline_to = """                  pipeline = LTXVideoPipeline(**submodel_dict)
-                  pipeline = pipeline.to(device)
-                  return pipeline"""
-              new_pipeline_to = """                  pipeline = LTXVideoPipeline(**submodel_dict)
-                  # Do not call pipeline.to(device): that would move the T5 encoder to CUDA.
-                  return pipeline"""
-              if old_pipeline_to not in pipeline_code:
-                  raise RuntimeError("Expected pipeline.to(device) block not found")
-              pipeline_code = pipeline_code.replace(old_pipeline_to, new_pipeline_to, 1)
-              old_encoder_move = """                          if self.text_encoder is not None:
-                              self.text_encoder = self.text_encoder.to(self._execution_device)"""
-              new_encoder_move = """                          if self.text_encoder is not None and not offload_to_cpu:
-                              self.text_encoder = self.text_encoder.to(self._execution_device)"""
+              old_encoder_move = """        if self.text_encoder is not None:
+                      self.text_encoder = self.text_encoder.to(self._execution_device)"""
+              new_encoder_move = """        if self.text_encoder is not None and not offload_to_cpu:
+                      self.text_encoder = self.text_encoder.to(self._execution_device)"""
               if old_encoder_move not in pipeline_code:
                   raise RuntimeError("Expected text encoder execution-device block not found")
               pipeline_code = pipeline_code.replace(old_encoder_move, new_encoder_move, 1)
