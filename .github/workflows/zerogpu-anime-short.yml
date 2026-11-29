@@ -8,17 +8,20 @@ on:
         required: true
         type: string
         default: "A lone android discovers a forgotten garden beneath a neon city"
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
 
 jobs:
   generate-short:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[GENERATE SHORT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      TOPIC: ${{ github.event.inputs.topic || 'A lone android discovers a forgotten garden beneath a neon city' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'A lone android discovers a forgotten garden beneath a neon city' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
