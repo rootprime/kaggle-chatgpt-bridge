@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'An android discovers a glowing seed in an abandoned underground botanical garden' }}
     steps:
       - name: Checkout
@@ -32,7 +33,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install --upgrade pip
-          python -m pip install --upgrade 'httpx[http2]' pillow opencv-python-headless
+          python -m pip install --upgrade 'httpx[http2]' pillow opencv-python-headless huggingface_hub
 
       - name: Download source frame and generate one anonymous Wan 2.2 shot
         shell: bash
@@ -48,6 +49,17 @@ jobs:
           from pathlib import Path
           import httpx
           from PIL import Image
+          from huggingface_hub import get_zero_gpu_quota
+
+          HF_TOKEN = os.environ.get('HF_TOKEN')
+          if not HF_TOKEN:
+              raise RuntimeError('HF_TOKEN secret is missing; stopping before any Space request.')
+          quota = get_zero_gpu_quota(token=HF_TOKEN)
+          remaining = int(quota.remaining)
+          print(f'Authenticated Hugging Face ZeroGPU quota: {remaining}s remaining; resets_at={quota.resets_at}')
+          # Wan Fast's Space reserves up to 180 GPU seconds for this generation.
+          if remaining < 180:
+              raise RuntimeError(f'Preflight stopped safely: {remaining}s quota remains, but this Space requires 180s. No image upload or inference submitted.')
 
           SPACE = "zerogpu-aoti/wan2-2-fp8da-aoti-faster"
           BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
@@ -62,7 +74,7 @@ jobs:
           class PinnedSpace:
               """Keep upload, queue, SSE and output download on one replica."""
               def __init__(self):
-                  self.http = httpx.Client(http2=True, timeout=900, follow_redirects=True)
+                  self.http = httpx.Client(http2=True, timeout=900, follow_redirects=True, headers={'Authorization': f'Bearer {HF_TOKEN}'})
                   response = self.http.get(BASE + "/config")
                   response.raise_for_status()
                   self.replica = response.headers.get("x-proxied-replica")
@@ -109,12 +121,14 @@ jobs:
                   Path(dst).write_bytes(r.content)
 
           report = {
-              "provider": "Hugging Face ZeroGPU anonymous visitor tier",
+              "provider": "Hugging Face ZeroGPU authenticated free-account tier",
               "space": SPACE,
               "model": "Wan 2.2 I2V A14B FP8 + Lightx2v fast LoRA",
               "topic": topic,
               "input_source": "previous accepted LTX artifact scene_1_last_frame.jpg; top strip cropped",
-              "authentication": "No HF token supplied",
+              "authentication": "HF_TOKEN supplied; authenticated account quota and priority",
+              "quota_preflight_remaining_seconds": remaining,
+              "quota_reset_at": str(quota.resets_at),
               "status": "CONNECTING"
           }
           Path("output/evaluation_report.json").write_text(json.dumps(report, indent=2))
