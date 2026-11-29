@@ -102,6 +102,8 @@ jobs:
                "subtle expressive face, volumetric light, rich but controlled color, not western cartoon, not chibi. "
                "Slow camera pull-back revealing the scale of the garden; animate petals, roots, spores and fabric.")
 
+          ]
+
           clips = []
           previous_frame = None
           started = time.time()
