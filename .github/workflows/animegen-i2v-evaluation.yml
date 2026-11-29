@@ -23,6 +23,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'An android discovers a glowing seed in an abandoned underground botanical garden' }}
     steps:
       - name: Checkout
@@ -40,14 +42,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p output source
-          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
-            "https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15315913130/zip" \
-            -o source/source-artifact.zip
-          unzip -q source/source-artifact.zip -d source
           python - <<'PY'
           import os, json, time, subprocess
           from pathlib import Path
-          import httpx
+          import httpx, requests, base64
           from PIL import Image
           from huggingface_hub import get_zero_gpu_quota
 
@@ -64,12 +62,22 @@ jobs:
           SPACE = "zerogpu-aoti/wan2-2-fp8da-aoti-faster"
           BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
           topic = os.environ["TOPIC"].strip()
-          frames = list(Path("source").rglob("scene_1_last_frame.jpg"))
-          if not frames:
-              raise RuntimeError("Source artifact did not contain scene_1_last_frame.jpg")
-          image = Image.open(frames[0]).convert("RGB")
-          image = image.crop((0, min(96, image.height // 8), image.width, image.height))
-          image.save("output/wan_input.png")
+          # Generate this test's own input frame; do not depend on a stale artifact ID.
+          flux_url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+          flux_prompt = ("Vertical 9:16 premium Japanese anime feature-film still. The same mature 35-year-old male tech founder, "
+            "angular adult face, defined jaw, dark swept-back hair, subtle stubble, charcoal tailored jacket, black crew-neck, "
+            "stands in a sophisticated high-rise operations studio at night. A luminous network of autonomous agents glows "
+            "behind him. Cinematic navy and amber lighting, detailed painterly realism, adult proportions, expressive face, "
+            "natural hands, no text, no letters, no logos, no watermark. " + topic)
+          fr = requests.post(flux_url, headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']},
+            json={'prompt':flux_prompt,'steps':4}, timeout=300)
+          if not fr.ok: raise RuntimeError(f'Cloudflare FLUX source frame failed HTTP {fr.status_code}: {fr.text[:1000]}')
+          fj = fr.json()
+          encoded = (fj.get('result') or {}).get('image')
+          if not encoded: raise RuntimeError('Cloudflare FLUX returned no image payload: '+str(fj)[:800])
+          Path('output/wan_input.png').write_bytes(base64.b64decode(encoded))
+          image = Image.open('output/wan_input.png').convert('RGB')
+          image.save('output/wan_input.png')
 
           class PinnedSpace:
               """Keep upload, queue, SSE and output download on one replica."""
@@ -177,14 +185,13 @@ jobs:
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
           prompt = (
-              "Premium cinematic Japanese anime film, highly detailed hand-painted realism with natural "
-              "anatomy and expressive acting. " + topic + ". Preserve the exact android identity, face, "
-              "hair and cream jacket from the input image. The android slowly lifts its gaze toward the "
-              "glowing seed, deliberately opens the near hand, and a delicate living green tendril unfurls "
-              "around the seed. The eyes visibly track the seed; fingers articulate naturally; hair and "
-              "loose fabric move subtly in a faint underground breeze. Slow controlled camera push-in, "
-              "organic abandoned glass conservatory, moss, hanging roots, volumetric shafts of light. "
-              "One continuous shot, coherent physical motion, stable character design. No text or writing."
+              "Premium cinematic Japanese anime feature-film realism, coherent natural character animation. " + topic + ". "
+              "Preserve the exact mature male founder identity, adult face, swept-back dark hair, subtle stubble, "
+              "charcoal jacket and black crew-neck from the input frame. He turns his head toward the luminous agent network, "
+              "eyes visibly track the moving lights, raises one hand and naturally opens his fingers as glowing network "
+              "threads connect behind him. Subtle breathing, shoulder movement, realistic hand articulation, hair and jacket "
+              "move in a soft studio breeze. Slow controlled camera push-in, volumetric city light, one continuous shot, "
+              "stable face and anatomy. No text or writing."
           )
           negative = (
               "text, letters, words, numbers, glyphs, symbols, signs, logos, subtitles, watermark, "
