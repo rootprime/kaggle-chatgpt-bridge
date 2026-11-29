@@ -1,4 +1,4 @@
-name: AnimeGen-I2V candidate evaluation
+name: Anonymous Wan 2.2 candidate evaluation
 
 on:
   workflow_dispatch:
@@ -16,12 +16,11 @@ permissions:
   actions: read
 
 jobs:
-  evaluate-animegen:
+  evaluate-wan-anonymous:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[ANIMEGEN TEST]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       GH_TOKEN: ${{ github.token }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'An android discovers a glowing seed in an abandoned underground botanical garden' }}
     steps:
@@ -33,9 +32,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install --upgrade pip
-          python -m pip install --upgrade gradio_client huggingface_hub pillow opencv-python-headless
+          python -m pip install --upgrade httpx[h2] pillow opencv-python-headless
 
-      - name: Download previous approved source frame and run AnimeGen-I2V
+      - name: Download source frame and generate one anonymous Wan 2.2 shot
         shell: bash
         run: |
           set -euo pipefail
@@ -47,90 +46,151 @@ jobs:
           python - <<'PY'
           import os, json, time, subprocess
           from pathlib import Path
+          import httpx
           from PIL import Image
-          from gradio_client import Client, handle_file
 
+          SPACE = "zerogpu-aoti/wan2-2-fp8da-aoti-faster"
+          BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
           topic = os.environ["TOPIC"].strip()
-          token = os.environ.get("HF_TOKEN") or None
-          candidates = list(Path("source").rglob("scene_1_last_frame.jpg"))
-          if not candidates:
-              raise RuntimeError("Could not find the verified source frame in the prior artifact")
-          source = Image.open(candidates[0]).convert("RGB")
-          # Remove the top strip containing generated pseudo-text, while preserving the protagonist.
-          source = source.crop((0, 96, source.width, source.height))
-          source.save("output/animegen_input.png")
+          frames = list(Path("source").rglob("scene_1_last_frame.jpg"))
+          if not frames:
+              raise RuntimeError("Source artifact did not contain scene_1_last_frame.jpg")
+          image = Image.open(frames[0]).convert("RGB")
+          image = image.crop((0, min(96, image.height // 8), image.width, image.height))
+          image.save("output/wan_input.png")
+
+          class PinnedSpace:
+              """Keep upload, queue, SSE and output download on one replica."""
+              def __init__(self):
+                  self.http = httpx.Client(http2=True, timeout=900, follow_redirects=True)
+                  response = self.http.get(BASE + "/config")
+                  response.raise_for_status()
+                  self.replica = response.headers.get("x-proxied-replica")
+                  self.cfg = response.json()
+                  self.api = self.cfg.get("api_prefix", "/gradio_api")
+                  self.dependencies = self.cfg["dependencies"]
+
+              def upload(self, path):
+                  with open(path, "rb") as f:
+                      r = self.http.post(BASE + self.api + "/upload",
+                          files={"files": (Path(path).name, f)})
+                  r.raise_for_status()
+                  return {"path": r.json()[0], "meta": {"_type": "gradio.FileData"}}
+
+              def call(self, api_name, data):
+                  dep = next((d for d in self.dependencies if d.get("api_name") == api_name), None)
+                  if dep is None:
+                      raise RuntimeError("API endpoint not found in live Space config: " + api_name)
+                  fn = dep.get("id", self.dependencies.index(dep))
+                  session = "wan" + str(int(time.time() * 1000))
+                  joined = self.http.post(BASE + self.api + "/queue/join",
+                      json={"data": data, "fn_index": fn, "event_data": None,
+                            "trigger_id": None, "session_hash": session})
+                  joined.raise_for_status()
+                  with self.http.stream("GET", BASE + self.api + "/queue/data",
+                                         params={"session_hash": session}) as stream:
+                      for line in stream.iter_lines():
+                          if not line.startswith("data:"):
+                              continue
+                          msg = json.loads(line[5:])
+                          if msg.get("msg") == "unexpected_error":
+                              raise RuntimeError(msg.get("message", "Space returned unexpected_error"))
+                          if msg.get("msg") == "process_completed":
+                              if not msg.get("success"):
+                                  raise RuntimeError(str(msg.get("output"))[:500])
+                              return msg["output"]["data"]
+                  raise RuntimeError("Space event stream ended without process_completed")
+
+              def download(self, filedata, dst):
+                  url = filedata.get("url") or filedata.get("path")
+                  if not url:
+                      raise RuntimeError("No video URL/path in Gradio output: " + repr(filedata)[:500])
+                  if url.startswith("/"):
+                      url = BASE + url
+                  r = self.http.get(url)
+                  r.raise_for_status()
+                  Path(dst).write_bytes(r.content)
+
           report = {
-              "provider": "Hugging Face ZeroGPU",
-              "space": "aidealab/AnimeGen-I2V",
-              "base_model": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-              "anime_adapter": "aidealab/AnimeGen-I2V",
+              "provider": "Hugging Face ZeroGPU anonymous visitor tier",
+              "space": SPACE,
+              "model": "Wan 2.2 I2V A14B FP8 + Lightx2v fast LoRA",
               "topic": topic,
-              "input_source": "scene_1_last_frame.jpg from prior verified run; top text strip cropped",
-              "status": "STARTED"
+              "input_source": "previous accepted LTX artifact scene_1_last_frame.jpg; top strip cropped",
+              "authentication": "No HF token supplied",
+              "status": "CONNECTING"
           }
           Path("output/evaluation_report.json").write_text(json.dumps(report, indent=2))
-          print("Connecting to AnimeGen-I2V...")
-          client = Client("aidealab/AnimeGen-I2V", token=token, verbose=True)
-          client.view_api()
+          started = time.time()
+          sp = PinnedSpace()
+          report["replica"] = sp.replica
+          print("Connected to public Space; pinned replica:", sp.replica)
+          print("Uploading source frame...")
+          uploaded = sp.upload("output/wan_input.png")
           prompt = (
-              "Japanese anime style, premium theatrical anime animation. "
-              + topic + ". "
-              "Preserve the exact character identity, face, hairstyle and cream jacket from the input image. "
-              "The android slowly raises its eyes toward the glowing seed, opens its hand, and a tiny green vine "
-              "unfurls around the seed. Clear character acting, visible hand and facial movement, flowing hair and cloth, "
-              "subtle camera push-in, organic abandoned glass conservatory filled with moss and hanging roots. "
-              "No text, no letters, no numbers, no symbols, no signs, no logos, no subtitles, no watermark."
+              "Premium cinematic Japanese anime film, highly detailed hand-painted realism with natural "
+              "anatomy and expressive acting. " + topic + ". Preserve the exact android identity, face, "
+              "hair and cream jacket from the input image. The android slowly lifts its gaze toward the "
+              "glowing seed, deliberately opens the near hand, and a delicate living green tendril unfurls "
+              "around the seed. The eyes visibly track the seed; fingers articulate naturally; hair and "
+              "loose fabric move subtly in a faint underground breeze. Slow controlled camera push-in, "
+              "organic abandoned glass conservatory, moss, hanging roots, volumetric shafts of light. "
+              "One continuous shot, coherent physical motion, stable character design. No text or writing."
           )
           negative = (
-              "text, letters, words, numbers, symbols, glyphs, signage, watermark, logo, subtitles, "
-              "deformed hands, extra fingers, duplicate face, flicker, frozen frame, still image, low quality"
+              "text, letters, words, numbers, glyphs, symbols, signs, logos, subtitles, watermark, "
+              "deformed hands, extra fingers, duplicate limbs, face morphing, character redesign, "
+              "flicker, jitter, frozen pose, abrupt cuts, low resolution, oversharpening"
           )
-          started = time.time()
-          result = client.predict(
-              handle_file("output/animegen_input.png"),
-              prompt,
-              negative,
-              api_name="/generate_video"
-          )
-          if isinstance(result, (list, tuple)):
-              result = result[0]
-          if not result or not os.path.isfile(str(result)):
-              raise RuntimeError(f"AnimeGen returned no local video file: {result!r}")
+          print("Requesting a single 3.5-second, 6-step video. Anonymous quota may reject it.")
+          output = sp.call("/generate_video", [
+              uploaded, prompt, 6, negative, 3.5, 1.0, 1.0, 42, False
+          ])
+          if not output:
+              raise RuntimeError("Wan Space returned an empty output list")
+          first = output[0]
+          video_data = first.get("video", first) if isinstance(first, dict) else first
+          if isinstance(video_data, str):
+              video_data = {"url": video_data}
+          if not isinstance(video_data, dict):
+              raise RuntimeError("Unexpected Wan output schema: " + repr(output)[:700])
+          sp.download(video_data, "output/wan_raw.mp4")
           subprocess.run([
-              "ffmpeg", "-y", "-i", str(result),
+              "ffmpeg", "-y", "-i", "output/wan_raw.mp4",
               "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p",
-              "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-              "-an", "output/animegen_candidate.mp4"
+              "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
+              "-an", "output/wan_candidate.mp4"
           ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
           probe = subprocess.check_output([
               "ffprobe", "-v", "error", "-show_entries", "format=duration,size",
               "-show_entries", "stream=codec_name,width,height,r_frame_rate",
-              "-of", "json", "output/animegen_candidate.mp4"
+              "-of", "json", "output/wan_candidate.mp4"
           ], text=True)
+          subprocess.run([
+              "ffmpeg", "-y", "-ss", "1.5", "-i", "output/wan_candidate.mp4",
+              "-frames:v", "1", "output/candidate_frame.jpg"
+          ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
           report.update({
               "status": "GENERATED",
               "elapsed_seconds": round(time.time() - started, 2),
               "probe": json.loads(probe),
-              "output": "output/animegen_candidate.mp4",
-              "note": "This is a one-shot model comparison, not the finished multi-scene Short. Visual quality must be inspected."
+              "output": "output/wan_candidate.mp4",
+              "note": "One-shot model evaluation only; visual inspection required before acceptance."
           })
           Path("output/evaluation_report.json").write_text(json.dumps(report, indent=2))
-          subprocess.run([
-              "ffmpeg", "-y", "-ss", "1.2", "-i", "output/animegen_candidate.mp4",
-              "-frames:v", "1", "output/candidate_frame.jpg"
-          ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
           print(json.dumps(report, indent=2))
           PY
 
       - name: Upload candidate and diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: animegen-i2v-candidate
+          name: anonymous-wan22-candidate
           path: |
-            output/animegen_candidate.mp4
-            output/animegen_input.png
+            output/wan_candidate.mp4
+            output/wan_input.png
             output/candidate_frame.jpg
             output/evaluation_report.json
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 14
           compression-level: 0
