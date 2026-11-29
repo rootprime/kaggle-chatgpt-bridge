@@ -146,21 +146,13 @@ jobs:
               inference_source = "ltx_video/inference.py"
               with open(inference_source, "r") as f:
                   inference_code = f.read()
-              old_placement = """    transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  text_encoder = text_encoder.to(device)"""
-              new_placement = """    transformer = transformer.to(device)
-                  vae = vae.to(device)
-                  # text_encoder intentionally remains on CPU to fit the T4."""
+              old_placement = "    transformer = transformer.to(device)\n    vae = vae.to(device)\n    text_encoder = text_encoder.to(device)"
+              new_placement = "    transformer = transformer.to(device)\n    vae = vae.to(device)\n    # text_encoder intentionally remains on CPU to fit the T4."
               if old_placement not in inference_code:
                   raise RuntimeError("Expected inference component placement block not found")
               inference_code = inference_code.replace(old_placement, new_placement, 1)
-              old_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
-    pipeline = pipeline.to(device)
-    return pipeline"""
-              new_pipeline_to = """    pipeline = LTXVideoPipeline(**submodel_dict)
-    # Keep T5 on CPU; transformer and VAE were placed on CUDA above.
-    return pipeline""
+              old_pipeline_to = "    pipeline = LTXVideoPipeline(**submodel_dict)\n    pipeline = pipeline.to(device)\n    return pipeline"
+              new_pipeline_to = "    pipeline = LTXVideoPipeline(**submodel_dict)\n    # Keep T5 on CPU; transformer and VAE were placed on CUDA above.\n    return pipeline"
               if old_pipeline_to not in inference_code:
                   raise RuntimeError("Expected inference pipeline.to(device) block not found")
               inference_code = inference_code.replace(old_pipeline_to, new_pipeline_to, 1)
@@ -170,30 +162,16 @@ jobs:
               pipeline_source = "ltx_video/pipelines/pipeline_ltx_video.py"
               with open(pipeline_source, "r") as f:
                   pipeline_code = f.read()
-              old_encoder_move = """        if self.text_encoder is not None:
-            self.text_encoder = self.text_encoder.to(self._execution_device)"""
-              new_encoder_move = """        if self.text_encoder is not None and not offload_to_cpu:
-            self.text_encoder = self.text_encoder.to(self._execution_device)""
+              old_encoder_move = "        if self.text_encoder is not None:\n            self.text_encoder = self.text_encoder.to(self._execution_device)"
+              new_encoder_move = "        if self.text_encoder is not None and not offload_to_cpu:\n            self.text_encoder = self.text_encoder.to(self._execution_device)"
               if old_encoder_move not in pipeline_code:
                   raise RuntimeError("Expected text encoder execution-device block not found")
               pipeline_code = pipeline_code.replace(old_encoder_move, new_encoder_move, 1)
 
               # Keep the T5 attention mask on CPU for the encoder forward pass,
               # then move it to CUDA with the resulting prompt embeddings.
-              old_mask = """            prompt_attention_mask = text_inputs.attention_mask
-                          prompt_attention_mask = prompt_attention_mask.to(text_enc_device)
-                          prompt_attention_mask = prompt_attention_mask.to(device)
-
-                          prompt_embeds = self.text_encoder(
-                              text_input_ids.to(text_enc_device), attention_mask=prompt_attention_mask
-                          )
-                          prompt_embeds = prompt_embeds[0]"""
-              new_mask = """            prompt_attention_mask = text_inputs.attention_mask.to(text_enc_device)
-                          prompt_embeds = self.text_encoder(
-                              text_input_ids.to(text_enc_device), attention_mask=prompt_attention_mask
-                          )
-                          prompt_embeds = prompt_embeds[0]
-                          prompt_attention_mask = prompt_attention_mask.to(device)"""
+              old_mask = "            prompt_attention_mask = text_inputs.attention_mask\n            prompt_attention_mask = prompt_attention_mask.to(text_enc_device)\n            prompt_attention_mask = prompt_attention_mask.to(device)\n\n            prompt_embeds = self.text_encoder(\n                text_input_ids.to(text_enc_device), attention_mask=prompt_attention_mask\n            )\n            prompt_embeds = prompt_embeds[0]"
+              new_mask = "            prompt_attention_mask = text_inputs.attention_mask.to(text_enc_device)\n\n            prompt_embeds = self.text_encoder(\n                text_input_ids.to(text_enc_device), attention_mask=prompt_attention_mask\n            )\n            prompt_embeds = prompt_embeds[0]\n            prompt_attention_mask = prompt_attention_mask.to(device)"
               if old_mask not in pipeline_code:
                   raise RuntimeError("Expected T5 prompt mask placement block not found")
               pipeline_code = pipeline_code.replace(old_mask, new_mask, 1)
