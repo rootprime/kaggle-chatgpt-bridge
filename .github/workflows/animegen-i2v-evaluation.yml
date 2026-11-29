@@ -152,19 +152,13 @@ jobs:
                   f"found {len(candidates)}. No inference was submitted."
               )
           generate_dep = candidates[0]
-          print("PREFLIGHT ONLY: endpoint schema captured; no image upload or GPU inference submitted.")
-          report.update({
-              "status": "PREFLIGHT_COMPLETE",
-              "replica": sp.replica,
-              "dependency": {
-                  "id": generate_dep.get("id"),
-                  "api_name": generate_dep.get("api_name"),
-                  "inputs": generate_dep.get("inputs"),
-                  "outputs": generate_dep.get("outputs")
-              }
-          })
-          Path("output/evaluation_report.json").write_text(json.dumps(report, indent=2))
-          raise SystemExit(0)
+          print("Live schema verified. Preparing one controlled generation request.")
+          report["dependency"] = {
+              "id": generate_dep.get("id"),
+              "api_name": generate_dep.get("api_name"),
+              "inputs": generate_dep.get("inputs"),
+              "outputs": generate_dep.get("outputs")
+          }
           print("Connected to public Space; pinned replica:", sp.replica)
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
@@ -184,11 +178,12 @@ jobs:
               "flicker, jitter, frozen pose, abrupt cuts, low resolution, oversharpening"
           )
           print("Requesting a single 3.5-second, 6-step video. Anonymous quota may reject it.")
-          # Current live Space UI order: image, prompt, negative prompt, duration,
-          # guidance scale, guidance scale 2, steps, seed, randomize seed.
-          output = sp.call(generate_dep, [
-              uploaded, prompt, negative, 3.5, 1.0, 1.0, 6, 42, False
-          ])
+          # Verified from live Gradio component schema:
+          # image, prompt, inference steps, negative prompt, duration,
+          # guidance high-noise, guidance low-noise, seed, randomize seed.
+          request_data = [uploaded, prompt, 6, negative, 3.5, 1.0, 1.0, 42, False]
+          print("Submitting exactly one generation request with schema-verified argument order.")
+          output = sp.call(generate_dep, request_data)
           if not output:
               raise RuntimeError("Wan Space returned an empty output list")
           first = output[0]
