@@ -1,0 +1,85 @@
+name: WhatsApp - Kaggle Completion Alert
+
+on:
+  workflow_run:
+    workflows:
+      - "Kaggle Bridge - Anime Motion Acceptance"
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion != '' }}
+    steps:
+      - name: Validate WhatsApp configuration
+        id: config
+        shell: bash
+        env:
+          WA_TOKEN: ${{ secrets.META_WA_ACCESS_TOKEN }}
+          WA_PHONE_ID: ${{ secrets.META_WA_PHONE_NUMBER_ID }}
+          WA_RECIPIENT: ${{ secrets.META_WA_RECIPIENT }}
+          WA_TEMPLATE: ${{ secrets.META_WA_TEMPLATE_NAME }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "$WA_TOKEN" ]] || missing+=(META_WA_ACCESS_TOKEN)
+          [[ -n "$WA_PHONE_ID" ]] || missing+=(META_WA_PHONE_NUMBER_ID)
+          [[ -n "$WA_RECIPIENT" ]] || missing+=(META_WA_RECIPIENT)
+          [[ -n "$WA_TEMPLATE" ]] || missing+=(META_WA_TEMPLATE_NAME)
+          if (( ${#missing[@]} )); then
+            echo "WhatsApp secrets not configured: ${missing[*]}"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Send WhatsApp completion alert
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          WA_TOKEN: ${{ secrets.META_WA_ACCESS_TOKEN }}
+          WA_PHONE_ID: ${{ secrets.META_WA_PHONE_NUMBER_ID }}
+          WA_RECIPIENT: ${{ secrets.META_WA_RECIPIENT }}
+          WA_TEMPLATE: ${{ secrets.META_WA_TEMPLATE_NAME }}
+          WA_LANGUAGE: ${{ secrets.META_WA_TEMPLATE_LANGUAGE }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          payload="$(python - <<'PY'
+          import json, os
+          params = [
+            os.environ["RUN_NAME"],
+            os.environ["RUN_ID"],
+            os.environ["RUN_CONCLUSION"],
+            os.environ["RUN_URL"],
+          ]
+          print(json.dumps({
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": os.environ["WA_RECIPIENT"],
+            "type": "template",
+            "template": {
+              "name": os.environ["WA_TEMPLATE"],
+              "language": {"code": os.environ.get("WA_LANGUAGE") or "en_US"},
+              "components": [{
+                "type": "body",
+                "parameters": [{"type": "text", "text": p} for p in params]
+              }]
+            }
+          }))
+          PY
+          )"
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "https://graph.facebook.com/v27.0/$WA_PHONE_ID/messages" \
+            -H "Authorization: Bearer $WA_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$payload" | python -m json.tool
