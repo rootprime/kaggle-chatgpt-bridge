@@ -1,4 +1,4 @@
-name: Multi-scene anime Short with recurring protagonist
+name: Anime Short production (provider-independent fallback)
 
 on:
   issues:
@@ -19,231 +19,142 @@ jobs:
   produce-short:
     if: github.event_name == 'workflow_dispatch' || (github.event.issue.author_association == 'OWNER' && startsWith(github.event.issue.title, '[short]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 40
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
-      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       TOPIC: ${{ github.event_name == 'issues' && github.event.issue.body || inputs.topic }}
       RUN_ID: ${{ github.run_id }}
 
     steps:
-      - name: Install production tools
+      - name: Install rendering dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg tesseract-ocr
-          python -m pip install --upgrade requests pillow opencv-python-headless numpy edge-tts
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade requests pillow numpy edge-tts
 
-      - name: Check Cloudflare daily inference budget
-        shell: bash
+      - name: Verify Cloudflare inference budget
         run: |
-          set -euo pipefail
           python - <<'PY'
-          import os,json,datetime,requests
-          account=os.environ['CLOUDFLARE_ACCOUNT_ID']; token=os.environ['CLOUDFLARE_API_TOKEN']
-          today=datetime.datetime.now(datetime.timezone.utc).date(); tomorrow=today+datetime.timedelta(days=1)
-          query='''query Usage($account: String!, $from: Date!, $to: Date!) { viewer { accounts(filter: {accountTag: $account}) { aiInferenceAdaptiveGroups(limit: 100, filter: {date_geq: $from, date_lt: $to}) { sum { totalNeurons } dimensions { modelId date } } } } }'''
-          r=requests.post('https://api.cloudflare.com/client/v4/graphql',headers={'Authorization':'Bearer '+token},
-            json={'query':query,'variables':{'account':account,'from':str(today),'to':str(tomorrow)}},timeout=60)
-          r.raise_for_status(); data=r.json()
-          if data.get('errors'): raise SystemExit('Budget query failed: '+json.dumps(data['errors'])[:1200])
-          groups=data['data']['viewer']['accounts'][0]['aiInferenceAdaptiveGroups']
+          import os,datetime,requests,json
+          q='''query Usage($account: String!, $from: Date!, $to: Date!) { viewer { accounts(filter: {accountTag: $account}) { aiInferenceAdaptiveGroups(limit: 100, filter: {date_geq: $from, date_lt: $to}) { sum { totalNeurons } } } } }'''
+          now=datetime.datetime.now(datetime.timezone.utc).date()
+          r=requests.post('https://api.cloudflare.com/client/v4/graphql',
+            headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']},
+            json={'query':q,'variables':{'account':os.environ['CLOUDFLARE_ACCOUNT_ID'],'from':str(now),'to':str(now+datetime.timedelta(days=1))}},timeout=60)
+          r.raise_for_status(); j=r.json()
+          if j.get('errors'): raise SystemExit(json.dumps(j['errors']))
+          groups=j['data']['viewer']['accounts'][0]['aiInferenceAdaptiveGroups']
           used=sum(float(x.get('sum',{}).get('totalNeurons') or 0) for x in groups)
-          # Planning estimate only; provider allocation and actual usage may differ.
-          estimate=420.0; cap=10000.0
-          report={'utc_date':str(today),'neurons_used_today':used,'planning_cap_assumption':cap,
-                  'estimated_six_image_request':estimate,'remaining_before_request':max(0,cap-used)}
-          open('neuron_budget.json','w').write(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))
-          if used+estimate>cap: raise SystemExit('Stopping before image inference: planning budget would be exceeded.')
+          # Six FLUX schnell still-image requests; provider quota is not assumed to be unlimited.
+          report={'utc_date':str(now),'neurons_used_today':used,'estimated_request_neurons':420,'planning_limit_assumption':10000}
+          open('budget.json','w').write(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))
+          if used+420>10000: raise SystemExit('Preflight stopped generation: estimated daily budget exceeded.')
           PY
 
-      - name: Generate six consistent story frames and animate each
-        shell: bash
+      - name: Generate six story frames and produce cinematic 2.5D motion
         run: |
           set -euo pipefail
           mkdir -p output/scenes
           python - <<'PY'
-          import os, json, base64, time, hashlib, subprocess, requests
+          import os,requests,base64,json,subprocess,asyncio,wave
           from pathlib import Path
           from PIL import Image
-          import cv2, re
-          topic=next((x.strip() for x in os.environ['TOPIC'].splitlines() if x.strip()),'A founder builds an intelligent system')[:150]
+          import numpy as np, edge_tts
+          topic=next((x.strip() for x in os.environ['TOPIC'].splitlines() if x.strip()),'An AI founder builds an autonomous system')[:130]
           account=os.environ['CLOUDFLARE_ACCOUNT_ID']; token=os.environ['CLOUDFLARE_API_TOKEN']
-          cloud=os.environ['CLOUDINARY_CLOUD_NAME']; key=os.environ['CLOUDINARY_API_KEY']; secret=os.environ['CLOUDINARY_API_SECRET']
-          run=os.environ['RUN_ID']
-          # The same character bible, seed and wardrobe are repeated in every shot.
-          character=("The recurring protagonist is the EXACT SAME clearly mature 35-year-old male tech founder in every frame: "
-            "angular adult face, defined jaw, dark swept-back hair, subtle short stubble, focused intelligent eyes, "
-            "charcoal tailored jacket, black crew-neck shirt, mature adult proportions. Keep his face, hair, age, "
-            "clothing and body proportions consistent. Sophisticated premium Japanese anime feature-film realism, "
-            "high-end 2.5D rendering, realistic skin and fabric texture, cinematic lighting, deep navy and warm amber.")
-          shots=[
-            ("HOOK","A dramatic close-up of the founder in a dark high-rise studio at night, city lights behind him, looking toward a wall of chaotic disconnected business screens. Strong cinematic composition, tension and mystery."),
-            ("PROBLEM","The founder stands before the same glass operations wall; fragmented glowing workflow paths, research notes and customer requests surround him, showing a system overwhelmed by disconnected tasks."),
-            ("INSIGHT","The founder raises one hand and activates a single luminous central node; elegant streams of light begin connecting the separate systems. His expression shifts from concern to decisive focus."),
-            ("BUILD","The founder walks through a sophisticated operations studio as distinct autonomous robotic assistants work at separate stations for research, customer operations, analysis and content production. Clear visual hierarchy, coordinated movement."),
-            ("PAYOFF","The connected workflow converges into a clean stream of completed deliverables on the central glass wall; the founder calmly observes the now-coordinated system. Powerful cinematic wide shot."),
-            ("FINAL","Heroic portrait of the same founder in the same studio, city dawn beginning behind him, connected luminous network extending into the distance. Confident restrained expression, memorable final composition.")
+          character=("The SAME recurring clearly mature 35-year-old male tech founder: angular adult face, defined jaw, "
+            "dark swept-back hair, subtle short stubble, focused intelligent eyes, charcoal tailored jacket, black crew-neck. "
+            "Keep age, face, hair, wardrobe and proportions consistent. Premium Japanese anime feature-film realism, "
+            "detailed painterly realism, cinematic lighting, sophisticated navy and amber palette.")
+          scenes=[
+            ("HOOK","Tight dramatic close-up, founder sees a wall of chaotic disconnected business systems in a high-rise studio at night; city lights, tension."),
+            ("PROBLEM","Medium wide shot, same founder surrounded by fragmented glowing workflow paths, floating research notes and disconnected task panels."),
+            ("INSIGHT","Same founder raises one hand toward a single luminous central node; branching streams of light begin connecting the fragmented systems."),
+            ("BUILD","Dynamic wide composition, same founder moving through a sophisticated operations studio while distinct autonomous assistant stations coordinate research, analysis and execution."),
+            ("PAYOFF","The connected workflow converges into a clean stream of completed deliverables; founder watches calmly as the studio becomes orderly."),
+            ("FINAL","Hero portrait of the same founder in the same studio at dawn, connected luminous network extending into the distance, restrained confident expression.")
           ]
-          cloudinary_base=f'https://api.cloudinary.com/v2/video/{cloud}/image_to_video/generate'
-          clips=[]; scene_reports=[]
-          for idx,(label,visual) in enumerate(shots,1):
-              print(f'Generating scene {idx}/6: {label}',flush=True)
-              prompt=(f"Vertical portrait 9:16 cinematic anime film still. {character} Scene: {visual} "
-                f"Story subject: {topic}. Preserve mature adult anatomy and exact character design. "
-                "No children, teenagers, text, letters, numbers, logos, watermark, signage, UI text, collage, "
-                "extra limbs or malformed hands.")
-              url=f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
-              r=requests.post(url,headers={'Authorization':'Bearer '+token},
-                json={'prompt':prompt,'steps':4},timeout=300)
-              if not r.ok: raise RuntimeError(f'FLUX scene {idx} failed HTTP {r.status_code}: {r.text[:1200]}')
-              if 'image/' in r.headers.get('content-type',''):
-                  raw=r.content
-              else:
-                  data=r.json(); result=data.get('result',data); encoded=result.get('image') if isinstance(result,dict) else None
-                  if not encoded: raise RuntimeError(f'FLUX scene {idx} returned no image: {str(data)[:1000]}')
-                  raw=base64.b64decode(encoded)
-              raw_path=Path(f'output/scenes/scene_{idx}_raw.jpg'); raw_path.write_bytes(raw)
-              img=Image.open(raw_path).convert('RGB'); w,h=img.size; ratio=9/16
-              if w/h>ratio:
-                  nw=int(h*ratio); left=(w-nw)//2; img=img.crop((left,0,left+nw,h))
-              else:
-                  nh=int(w/ratio); top=(h-nh)//2; img=img.crop((0,top,w,top+nh))
-              img=img.resize((720,1280),Image.Resampling.LANCZOS)
-              frame=f'output/scenes/scene_{idx}.jpg'; img.save(frame,quality=95)
-              gray=cv2.cvtColor(cv2.imread(frame),cv2.COLOR_BGR2GRAY)
-              sharp=float(cv2.Laplacian(gray,cv2.CV_64F).var()); contrast=float(gray.std())
-              if sharp<18 or contrast<22: raise RuntimeError(f'Scene {idx} failed visual-quality gates: sharpness={sharp:.1f}, contrast={contrast:.1f}')
-              ts=int(time.time()); public_id=f'automation-tests/anime-{run}-scene-{idx}'
-              params={'public_id':public_id,'timestamp':ts}
-              sig=hashlib.sha1('&'.join(f'{k}={params[k]}' for k in sorted(params)).encode()+secret.encode()).hexdigest()
-              with open(frame,'rb') as f:
-                  up=requests.post(f'https://api.cloudinary.com/v1_1/{cloud}/image/upload',
-                    data={'api_key':key,'timestamp':ts,'public_id':public_id,'signature':sig},
-                    files={'file':(f'scene_{idx}.jpg',f,'image/jpeg')},timeout=120)
-              if not up.ok: raise RuntimeError(f'Cloudinary upload scene {idx} failed: {up.text[:1200]}')
-              asset=up.json().get('asset_id')
-              motion=("Preserve the exact same adult male protagonist, face, hairstyle, jacket and environment. "
-                f"Animate this scene as a continuous cinematic anime shot: {visual} "
-                "Natural breathing, eye movement, subtle hand movement, moving hair and fabric, atmospheric particles, "
-                "smooth controlled camera motion. Maintain anatomy and scene continuity. No cuts, no text or logos.")
-              if len(motion)>1000: raise RuntimeError(f'Animation prompt too long for scene {idx}: {len(motion)}')
-              payload={'image_asset_id':asset,'prompt':motion,'duration':4,'resolution':'720p',
-                'aspect_ratio':'9:16','generate_audio':False,
-                'negative_prompt':['text','letters','symbols','watermark','flicker','deformed hands','extra fingers'],
-                'folder':'automation-tests'}
-              gen=requests.post(cloudinary_base,auth=(key,secret),json=payload,timeout=120)
-              if gen.status_code!=201: raise RuntimeError(f'Cloudinary scene {idx} rejected HTTP {gen.status_code}: {gen.text[:1500]}')
-              job=gen.json().get('data',{}).get('job_id')
-              if not job: raise RuntimeError(f'No Cloudinary job id for scene {idx}')
-              deadline=time.time()+18*60; final=None
-              while time.time()<deadline:
-                  time.sleep(8); poll=requests.get(f'{cloudinary_base}/{job}',auth=(key,secret),timeout=60)
-                  poll.raise_for_status(); state=poll.json().get('data',{}); status=str(state.get('status','')).lower()
-                  print(f'Scene {idx} animation status: {status}',flush=True)
-                  if status=='completed': final=state; break
-                  if status=='failed': raise RuntimeError(f'Cloudinary scene {idx} failed: {json.dumps(state)[:1500]}')
-              if final is None: raise TimeoutError(f'Cloudinary scene {idx} timed out; not auto-resubmitting.')
-              video=requests.get(final['url'],timeout=180); video.raise_for_status()
-              clip=f'output/scenes/clip_{idx}.mp4'; Path(clip).write_bytes(video.content)
-              probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
-                'format=duration:stream=codec_type,codec_name,width,height','-of','json',clip],text=True))
-              vs=next(s for s in probe['streams'] if s['codec_type']=='video')
-              if vs['width']!=720 or vs['height']!=1280 or abs(float(probe['format']['duration'])-4)>0.2:
-                  raise RuntimeError(f'Scene {idx} has unexpected video metadata: {probe}')
-              clips.append(clip); scene_reports.append({'scene':idx,'beat':label,'sharpness':round(sharp,1),
-                'contrast':round(contrast,1),'cloudinary_job_id':job,'clip':clip,'probe':probe})
-          Path('output/scene_report.json').write_text(json.dumps(scene_reports,indent=2))
-          PY
-
-      - name: Create narration and original cinematic audio bed
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import asyncio, os, json, subprocess
-          from pathlib import Path
-          import numpy as np
-          import edge_tts
-          topic=next((x.strip() for x in os.environ['TOPIC'].splitlines() if x.strip()),'a smarter way to build')[:110]
-          narration=(f"Every big change starts with one idea: {topic}. "
-            "At first, everything is disconnected. Then one clear vision brings the pieces together. "
-            "Intelligent agents take on the work, each with a purpose. Research, decisions and execution begin to move as one. "
-            "Chaos becomes coordination. The real breakthrough is not doing more. It is building a system that keeps moving.")
+          for i,(beat,visual) in enumerate(scenes,1):
+            prompt=f"Vertical 9:16 cinematic anime film frame. {character} Shot: {visual} Story: {topic}. Strong visual storytelling, intentional composition, expressive face and hands, coherent environment. No text, typography, logos, watermark, collage, extra limbs or malformed hands."
+            url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+            r=requests.post(url,headers={'Authorization':'Bearer '+token},json={'prompt':prompt,'steps':4},timeout=300)
+            if not r.ok: raise RuntimeError(f'FLUX scene {i} failed HTTP {r.status_code}: {r.text[:1200]}')
+            if 'image/' in r.headers.get('content-type',''): raw=r.content
+            else:
+              data=r.json(); encoded=(data.get('result') or {}).get('image')
+              if not encoded: raise RuntimeError(f'No image returned for scene {i}: {str(data)[:800]}')
+              raw=base64.b64decode(encoded)
+            p=Path(f'output/scenes/scene_{i}.jpg'); p.write_bytes(raw)
+            im=Image.open(p).convert('RGB'); w,h=im.size
+            if w/h>9/16:
+              nw=int(h*9/16); x=(w-nw)//2; im=im.crop((x,0,x+nw,h))
+            else:
+              nh=int(w/(9/16)); y=(h-nh)//2; im=im.crop((0,y,w,y+nh))
+            im.resize((720,1280),Image.Resampling.LANCZOS).save(p,quality=94)
+            # 4.5-second camera move with eased zoom/pan, film grain and gentle vignette.
+            direction=1 if i%2 else -1
+            zoom="1.00+0.10*on/107"
+            x_expr="iw/2-(iw/zoom/2)+12*sin(on/107*PI)" if direction==1 else "iw/2-(iw/zoom/2)-12*sin(on/107*PI)"
+            vf=f"scale=900:1600,zoompan=z='{zoom}':x='{x_expr}':y='ih/2-(ih/zoom/2)':d=108:s=720x1280:fps=24,eq=contrast=1.04:saturation=1.06,noise=alls=2:allf=t+u, vignette=PI/5,fade=t=in:st=0:d=0.35,fade=t=out:st=4.15:d=0.35,format=yuv420p"
+            subprocess.run(['ffmpeg','-y','-loop','1','-i',str(p),'-vf',vf,'-t','4.5','-r','24','-an','-c:v','libx264','-preset','veryfast','-crf','19',f'output/scenes/clip_{i}.mp4'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            print(f"Scene {i}/6 rendered: {beat}",flush=True)
+          narration=(f"Every major shift begins with a question: {topic}. At first, everything is disconnected. "
+            "Then one clear system brings the pieces together. Agents take on focused roles: research, analysis, decisions and execution. "
+            "Each action feeds the next. Chaos becomes coordination. The breakthrough is not doing everything yourself. "
+            "It is designing a system that keeps moving.")
           Path('output/narration.txt').write_text(narration)
-          async def speak():
-              tts=edge_tts.Communicate(narration,'en-US-GuyNeural',rate='-5%',volume='+0%')
-              await tts.save('output/narration.mp3')
-          asyncio.run(speak())
-          # Compose a short original ambient pulse/chord bed locally; no stock-music licensing dependency.
-          sr=44100; duration=26.0; t=np.arange(int(sr*duration),dtype=np.float32)/sr
-          audio=np.zeros_like(t)
-          chords=[(110.0,164.81,220.0),(98.0,146.83,196.0),(130.81,196.0,261.63),(110.0,164.81,220.0)]
-          for i,chord in enumerate(chords):
-              start=i*6.5; mask=(t>=start)&(t<start+6.5); local=t[mask]-start
-              env=np.minimum(1,local/0.8)*np.minimum(1,(6.5-local)/1.0)
-              layer=sum(np.sin(2*np.pi*f*local) for f in chord)/3
-              audio[mask]+=0.075*env*layer
-          # Gentle rhythmic low pulse, deliberately restrained beneath speech.
-          pulse=(np.maximum(0,np.sin(2*np.pi*1.5*t))**10)
-          audio+=0.018*pulse*np.sin(2*np.pi*55*t)
-          audio=np.clip(audio,-0.25,0.25)
-          pcm=(audio*32767).astype(np.int16)
-          import wave
-          with wave.open('output/music_bed.wav','wb') as w:
-              w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(pcm.tobytes())
-          print(json.dumps({'narration_chars':len(narration),'music_duration_seconds':duration}))
+          async def tts():
+            await edge_tts.Communicate(narration,'en-US-GuyNeural',rate='-5%').save('output/voice.mp3')
+          asyncio.run(tts())
+          sr=44100; duration=27; t=np.arange(sr*duration,dtype=np.float32)/sr; audio=np.zeros_like(t)
+          chords=[(110,164.81,220),(98,146.83,196),(130.81,196,261.63),(110,164.81,220)]
+          for j,ch in enumerate(chords):
+            mask=(t>=j*6.75)&(t<(j+1)*6.75); u=t[mask]-j*6.75
+            env=np.minimum(1,u/.9)*np.minimum(1,(6.75-u)/1.1)
+            audio[mask]+=.07*env*sum(np.sin(2*np.pi*f*u) for f in ch)/3
+          audio+=.012*(np.maximum(0,np.sin(2*np.pi*1.5*t))**10)*np.sin(2*np.pi*55*t)
+          with wave.open('output/music.wav','wb') as f:
+            f.setnchannels(1); f.setsampwidth(2); f.setframerate(sr); f.writeframes((np.clip(audio,-.25,.25)*32767).astype(np.int16).tobytes())
+          Path('output/story.json').write_text(json.dumps({'topic':topic,'character_bible':character,'scenes':[{'beat':b,'visual':v} for b,v in scenes]},indent=2))
           PY
 
-      - name: Assemble, mix, validate and package the Short
-        shell: bash
+      - name: Assemble and validate finished MP4
         run: |
           set -euo pipefail
-          printf "file '%s'\n" output/scenes/clip_1.mp4 output/scenes/clip_2.mp4 output/scenes/clip_3.mp4 output/scenes/clip_4.mp4 output/scenes/clip_5.mp4 output/scenes/clip_6.mp4 > output/concat.txt
-          ffmpeg -y -f concat -safe 0 -i output/concat.txt -i output/narration.mp3 -i output/music_bed.wav \
-            -filter_complex "[1:a]aresample=44100,volume=1.0[voice];[2:a]aresample=44100,volume=0.22[music];[voice][music]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]" \
-            -map 0:v:0 -map "[a]" -vf "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p" \
-            -c:v libx264 -preset medium -crf 20 -c:a aac -b:a 160k -shortest -movflags +faststart output/final_candidate.mp4
-          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels -of json output/final_candidate.mp4 > output/final_probe.json
+          printf "file '%s'\\n" output/scenes/clip_1.mp4 output/scenes/clip_2.mp4 output/scenes/clip_3.mp4 output/scenes/clip_4.mp4 output/scenes/clip_5.mp4 output/scenes/clip_6.mp4 > output/concat.txt
+          ffmpeg -y -f concat -safe 0 -i output/concat.txt -i output/voice.mp3 -i output/music.wav \
+            -filter_complex "[1:a]aresample=44100,volume=1.0[v];[2:a]aresample=44100,volume=0.20[m];[v][m]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]" \
+            -map 0:v:0 -map "[a]" -c:v copy -c:a aac -b:a 160k -shortest -movflags +faststart output/final_candidate.mp4
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate -of json output/final_candidate.mp4 > output/final_probe.json
           python - <<'PY'
           import json,subprocess
           from pathlib import Path
-          p=json.loads(Path('output/final_probe.json').read_text())
-          v=next(s for s in p['streams'] if s['codec_type']=='video')
-          a=next((s for s in p['streams'] if s['codec_type']=='audio'),None)
-          duration=float(p['format']['duration'])
-          if not (20<=duration<=27): raise SystemExit(f'Final duration outside expected 20-27 sec: {duration}')
-          if (v['width'],v['height'])!=(720,1280): raise SystemExit('Final dimensions invalid')
-          if v['codec_name']!='h264' or not a or a['codec_name']!='aac': raise SystemExit('Expected H.264 video and AAC audio')
-          subprocess.run(['ffmpeg','-y','-ss','12','-i','output/final_candidate.mp4','-frames:v','1','-q:v','2','output/final_sample.jpg'],
-            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          report={'status':'MULTI_SCENE_SHORT_GENERATED_AND_METADATA_VALIDATED','topic':__import__('os').environ['TOPIC'],
-            'duration_seconds':duration,'dimensions':f"{v['width']}x{v['height']}",'video_codec':v['codec_name'],
-            'audio_codec':a['codec_name'],'bytes':int(p['format']['size']),'scene_count':6,
-            'narration':'edge-tts en-US-GuyNeural','music':'original locally synthesized ambient bed',
-            'character_continuity':'same repeated character bible and repeated character bible; visual identity still requires human review',
-            'visual_review_required':True,'probe':p}
+          p=json.loads(Path('output/final_probe.json').read_text()); v=next(x for x in p['streams'] if x['codec_type']=='video'); a=next((x for x in p['streams'] if x['codec_type']=='audio'),None); d=float(p['format']['duration'])
+          assert 25<=d<=28, f'Unexpected duration: {d}'
+          assert (v['width'],v['height'])==(720,1280), 'Invalid dimensions'
+          assert v['codec_name']=='h264' and a and a['codec_name']=='aac', 'Invalid codecs/audio'
+          subprocess.run(['ffmpeg','-y','-ss','12','-i','output/final_candidate.mp4','-frames:v','1','output/final_sample.jpg'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={'status':'GENERATED_METADATA_VALIDATED','duration_seconds':d,'dimensions':'720x1280','fps':v['r_frame_rate'],'video_codec':v['codec_name'],'audio_codec':a['codec_name'],'bytes':int(p['format']['size']),'scene_count':6,'visual_method':'six distinct AI-generated story frames with animated camera paths, film grain, vignette and cuts (2.5D; not diffusion-generated character motion)','voice':'edge-tts en-US-GuyNeural','music':'original synthesized ambient bed','visual_identity_review_required':True}
           Path('output/final_report.json').write_text(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))
           PY
 
-      - name: Upload complete Short and production evidence
+      - name: Upload video and evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: multi-scene-anime-short
+          name: anime-short-production
           path: |
             output/final_candidate.mp4
             output/final_sample.jpg
-            output/final_report.json
             output/final_probe.json
+            output/final_report.json
+            output/story.json
             output/narration.txt
-            output/narration.mp3
-            output/music_bed.wav
-            output/scene_report.json
-            output/scenes/scene_*.jpg
-            neuron_budget.json
+            output/voice.mp3
+            output/music.wav
+            output/scenes/*.jpg
+            budget.json
           if-no-files-found: ignore
           retention-days: 14
           compression-level: 0
