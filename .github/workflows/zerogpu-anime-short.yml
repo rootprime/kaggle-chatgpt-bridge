@@ -28,7 +28,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg tesseract-ocr
           python -m pip install --upgrade pip
-          python -m pip install --upgrade gradio_client huggingface_hub pillow
+          python -m pip install --upgrade gradio_client huggingface_hub pillow opencv-python-headless
 
       - name: Generate connected anime scenes on LTX-2.3 ZeroGPU
         shell: bash
@@ -165,12 +165,15 @@ jobs:
           if duration < 5 or duration > 60 or size < 100000:
               raise RuntimeError(f"Final video failed basic validation: duration={duration}, bytes={size}")
 
-          # OCR spot-check: flag visible generated text/glyph artifacts for review.
+          # Automated visual QC: OCR artifacts and frame-to-frame motion.
+          import cv2
           ocr_hits = []
+          motion_report = []
           for idx in range(1, 4):
               sample = f"output/ocr_sample_{idx}.png"
+              clip_path = f"output/scene_{idx}.mp4"
               subprocess.run([
-                  "ffmpeg", "-y", "-ss", "0.7", "-i", f"output/scene_{idx}.mp4",
+                  "ffmpeg", "-y", "-ss", "0.7", "-i", clip_path,
                   "-frames:v", "1", sample
               ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
               ocr = subprocess.run(
@@ -180,8 +183,33 @@ jobs:
               if ocr:
                   ocr_hits.append({"scene": idx, "recognized_text": ocr[:300]})
 
+              cap = cv2.VideoCapture(clip_path)
+              previous = None
+              diffs = []
+              while True:
+                  ok, frame = cap.read()
+                  if not ok:
+                      break
+                  # Sample roughly 4 frames/sec to measure actual temporal change.
+                  pos = cap.get(cv2.CAP_PROP_POS_MSEC)
+                  if int(pos // 250) != getattr(cap, "_last_bucket", -1):
+                      cap._last_bucket = int(pos // 250)
+                      gray = cv2.cvtColor(cv2.resize(frame, (160, 240)), cv2.COLOR_BGR2GRAY)
+                      if previous is not None:
+                          diffs.append(float(cv2.absdiff(previous, gray).mean()))
+                      previous = gray
+              cap.release()
+              mean_change = round(sum(diffs) / len(diffs), 3) if diffs else 0.0
+              motion_report.append({
+                  "scene": idx,
+                  "mean_sampled_frame_difference": mean_change,
+                  "status": "MOTION_DETECTED" if mean_change >= 1.5 else "LOW_MOTION_WARNING"
+              })
+
+          low_motion = [x for x in motion_report if x["status"] != "MOTION_DETECTED"]
+          qc_flags = bool(ocr_hits or low_motion)
           report.update({
-              "status": "GENERATED_AND_VALIDATED",
+              "status": "GENERATED_QC_REVIEW" if qc_flags else "GENERATED_AUTOMATED_QC_PASS",
               "duration_seconds": round(duration, 2),
               "dimensions": "1080x1920",
               "file_bytes": size,
@@ -191,7 +219,12 @@ jobs:
                   "possible_text_artifacts": ocr_hits,
                   "status": "FLAGGED" if ocr_hits else "NO_TEXT_DETECTED"
               },
-              "note": "OCR spot-check is a warning, not proof of clean frames. Motion, character continuity and story quality still need visual review."
+              "motion_spot_check": motion_report,
+              "quality_gate": {
+                  "status": "REVIEW_REQUIRED" if qc_flags else "AUTOMATED_CHECKS_PASSED",
+                  "flags": (["POSSIBLE_TEXT_ARTIFACTS"] if ocr_hits else []) + (["LOW_MOTION_IN_ONE_OR_MORE_SCENES"] if low_motion else [])
+              },
+              "note": "Automated checks are screening signals only. A pass does not establish cinematic quality, character consistency or narrative coherence; visual review remains necessary."
           })
           Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
           print(json.dumps(report, indent=2))
