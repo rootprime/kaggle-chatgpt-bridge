@@ -122,7 +122,7 @@ jobs:
       - name: Assemble and validate finished MP4
         run: |
           set -euo pipefail
-          printf "file '%s'\\n" output/scenes/clip_1.mp4 output/scenes/clip_2.mp4 output/scenes/clip_3.mp4 output/scenes/clip_4.mp4 output/scenes/clip_5.mp4 output/scenes/clip_6.mp4 > output/concat.txt
+          printf "file '%s'\\n" "$(pwd)/output/scenes/clip_1.mp4" "$(pwd)/output/scenes/clip_2.mp4" "$(pwd)/output/scenes/clip_3.mp4" "$(pwd)/output/scenes/clip_4.mp4" "$(pwd)/output/scenes/clip_5.mp4" "$(pwd)/output/scenes/clip_6.mp4" > output/concat.txt
           ffmpeg -y -f concat -safe 0 -i output/concat.txt -i output/voice.mp3 -i output/music.wav \
             -filter_complex "[1:a]aresample=44100,volume=1.0[v];[2:a]aresample=44100,volume=0.20[m];[v][m]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]" \
             -map 0:v:0 -map "[a]" -c:v copy -c:a aac -b:a 160k -shortest -movflags +faststart output/final_candidate.mp4
