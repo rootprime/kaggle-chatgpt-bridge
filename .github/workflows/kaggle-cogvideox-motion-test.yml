@@ -17,7 +17,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-cogvideox-motion-test-v2
+      KERNEL_SLUG: cogvideox-2b-anime-motion-test-v2
     steps:
       - name: Validate Kaggle credentials
         shell: bash
