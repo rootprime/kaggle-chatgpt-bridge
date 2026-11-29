@@ -1,0 +1,183 @@
+name: Cloudflare FLUX source image + Cloudinary animation
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Story idea for the YouTube Short"
+        required: true
+        type: string
+        default: "A lone android discovers a glowing seed in an abandoned underground botanical conservatory"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source-and-animate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+      CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+      CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
+      TOPIC: ${{ inputs.topic }}
+      RUN_ID: ${{ github.run_id }}
+
+    steps:
+      - name: Install image and video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade requests pillow
+
+      - name: Generate a clean cinematic source frame with FLUX.1 schnell
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Missing CLOUDFLARE_ACCOUNT_ID secret"; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN secret"; exit 1; }
+          python - <<'PY'
+          import os, json, base64, requests
+          from pathlib import Path
+          from PIL import Image
+          topic = os.environ["TOPIC"].strip()
+          prompt = (
+            "Create one premium cinematic anime feature-film still, portrait-oriented composition inside a vast "
+            "abandoned underground botanical conservatory. Main subject: one young adult android, androgynous "
+            "human appearance, expressive natural face, short dark hair, wearing a simple weathered cream field "
+            "jacket. Medium close-up, subject centered and occupying the middle 60 percent of the frame, face and "
+            "both hands clearly visible. The android holds a small luminous green seed in one open palm and looks "
+            "at it with quiet wonder. Around the seed, one delicate living vine begins to unfurl. Background: "
+            "ancient glass dome arches, moss-covered stone, hanging roots, bioluminescent flowers, soft floating "
+            "spores, deep atmospheric perspective. Story premise: " + topic + ". "
+            "Ultra-detailed theatrical Japanese anime realism, sophisticated 2.5D anime rendering, believable "
+            "human anatomy, subtle hand-painted linework, physically convincing skin and fabric textures, nuanced "
+            "facial expression, cinematic volumetric lighting, rich but restrained emerald and warm ivory palette, "
+            "shallow depth of field, professional film composition, high detail. "
+            "Absolutely no writing, no text, no letters, no numbers, no glyphs, no signage, no logos, no watermark, "
+            "no interface, no borders, no collage, no extra people, no extra limbs, no malformed hands."
+          )
+          if len(prompt) > 2048:
+              raise RuntimeError(f"FLUX prompt exceeds 2048 characters: {len(prompt)}")
+          url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+          r = requests.post(url, headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]},
+                            json={"prompt": prompt}, timeout=300)
+          if not r.ok:
+              raise RuntimeError(f"Cloudflare FLUX failed: HTTP {r.status_code}: {r.text[:3000]}")
+          ctype = r.headers.get("content-type", "")
+          if "image/" in ctype:
+              Path("output/source_raw.jpg").write_bytes(r.content)
+          else:
+              data = r.json()
+              if data.get("success") is False:
+                  raise RuntimeError("Cloudflare returned unsuccessful response: " + json.dumps(data)[:2500])
+              result = data.get("result", data)
+              encoded = result.get("image") if isinstance(result, dict) else None
+              if not encoded:
+                  raise RuntimeError("Cloudflare response did not contain image bytes: " + json.dumps(data)[:2500])
+              Path("output/source_raw.jpg").write_bytes(base64.b64decode(encoded))
+          img = Image.open("output/source_raw.jpg").convert("RGB")
+          w, h = img.size
+          ratio = 9 / 16
+          if w / h > ratio:
+              nw = int(h * ratio); left = (w - nw) // 2
+              img = img.crop((left, 0, left + nw, h))
+          else:
+              nh = int(w / ratio); top = (h - nh) // 2
+              img = img.crop((0, top, w, top + nh))
+          img = img.resize((720, 1280), Image.Resampling.LANCZOS)
+          img.save("output/source_frame.jpg", quality=95)
+          report = {"source_model":"@cf/black-forest-labs/flux-1-schnell","topic":topic,
+                    "source_dimensions":"720x1280","source_bytes":Path("output/source_frame.jpg").stat().st_size,
+                    "status":"SOURCE_IMAGE_GENERATED","source_prompt_chars":len(prompt)}
+          Path("output/source_report.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          PY
+
+      - name: Animate the generated frame with Cloudinary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDINARY_CLOUD_NAME" || { echo "Missing CLOUDINARY_CLOUD_NAME secret"; exit 1; }
+          test -n "$CLOUDINARY_API_KEY" || { echo "Missing CLOUDINARY_API_KEY secret"; exit 1; }
+          test -n "$CLOUDINARY_API_SECRET" || { echo "Missing CLOUDINARY_API_SECRET secret"; exit 1; }
+          python - <<'PY'
+          import os, json, time, hashlib, subprocess
+          from pathlib import Path
+          import requests
+          cloud=os.environ["CLOUDINARY_CLOUD_NAME"]; key=os.environ["CLOUDINARY_API_KEY"]
+          secret=os.environ["CLOUDINARY_API_SECRET"]; run=os.environ["RUN_ID"]
+          topic=os.environ["TOPIC"].strip()
+          public_id=f"automation-tests/flux-source-{run}"
+          timestamp=int(time.time())
+          params={"public_id":public_id,"timestamp":timestamp}
+          signature=hashlib.sha1("&".join(f"{k}={params[k]}" for k in sorted(params)).encode()+secret.encode()).hexdigest()
+          with open("output/source_frame.jpg","rb") as f:
+              up=requests.post(f"https://api.cloudinary.com/v1_1/{cloud}/image/upload",
+                data={"api_key":key,"timestamp":timestamp,"public_id":public_id,"signature":signature},
+                files={"file":("source_frame.jpg",f,"image/jpeg")},timeout=120)
+          if not up.ok: raise RuntimeError(f"Cloudinary image upload failed HTTP {up.status_code}: {up.text[:2500]}")
+          asset=up.json().get("asset_id")
+          if not asset: raise RuntimeError("Cloudinary upload response missing asset_id")
+          prompt=("Animate this exact image as one continuous cinematic anime shot. " + topic +
+            ". Preserve the subject's face, hairstyle, cream jacket, proportions and environment exactly. "
+            "The android's eyes track the glowing seed, then the fingers of the near hand slowly open. "
+            "The tiny green vine unfurls naturally around the seed; a few spores drift past the lens. "
+            "Show subtle breathing, small hair and fabric movement, clear finger articulation and a slow camera push-in. "
+            "Maintain identity and composition. No cuts, no scene changes, no text, no symbols, no logos, no watermark.")
+          if len(prompt)>1000: raise RuntimeError(f"Cloudinary prompt exceeds 1000 chars: {len(prompt)}")
+          base=f"https://api.cloudinary.com/v2/video/{cloud}/image_to_video/generate"
+          payload={"image_asset_id":asset,"prompt":prompt,"duration":4,"resolution":"720p",
+                   "aspect_ratio":"9:16","generate_audio":False,
+                   "negative_prompt":["text","letters","symbols","watermark","flicker","deformed hands","extra fingers","scene change"],
+                   "folder":"automation-tests"}
+          r=requests.post(base,auth=(key,secret),json=payload,timeout=120)
+          if r.status_code!=201: raise RuntimeError(f"Cloudinary generation rejected HTTP {r.status_code}: {r.text[:3000]}")
+          body=r.json(); job=body.get("data",{}).get("job_id")
+          if not job: raise RuntimeError("Cloudinary returned no job_id: "+json.dumps(body)[:2000])
+          deadline=time.time()+18*60; final=None
+          while time.time()<deadline:
+              time.sleep(10); p=requests.get(f"{base}/{job}",auth=(key,secret),timeout=60)
+              if not p.ok: raise RuntimeError(f"Cloudinary poll HTTP {p.status_code}: {p.text[:2500]}")
+              state=p.json().get("data",{}); status=str(state.get("status","")).lower()
+              print("Cloudinary status:",status,flush=True)
+              if status=="completed": final=state; break
+              if status=="failed": raise RuntimeError("Cloudinary job failed: "+json.dumps(state)[:2500])
+          if final is None: raise TimeoutError("Cloudinary job timed out; no automatic resubmission.")
+          video=requests.get(final["url"],timeout=180); video.raise_for_status()
+          Path("output/final_candidate.mp4").write_bytes(video.content)
+          probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+            "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+            "-of","json","output/final_candidate.mp4"],text=True))
+          vs=next(s for s in probe["streams"] if s["codec_type"]=="video")
+          duration=float(probe["format"]["duration"])
+          if not (3<=duration<=6) or vs["width"]>=vs["height"]: raise RuntimeError("MP4 metadata validation failed")
+          subprocess.run(["ffmpeg","-y","-ss","2","-i","output/final_candidate.mp4","-frames:v","1",
+            "-q:v","2","output/final_sample.jpg"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={"status":"VIDEO_GENERATED_AND_VALIDATED","topic":topic,"provider":"Cloudinary Image-to-Video",
+            "source_provider":"Cloudflare Workers AI FLUX.1 schnell","cloudinary_job_id":job,
+            "duration_seconds":duration,"dimensions":f"{vs['width']}x{vs['height']}",
+            "bytes":int(probe["format"]["size"]),"source_asset_id":asset,
+            "visual_review_required":True,"probe":probe}
+          Path("output/final_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Upload source and video artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flux-cloudinary-anime-short
+          path: |
+            output/source_frame.jpg
+            output/source_report.json
+            output/final_candidate.mp4
+            output/final_sample.jpg
+            output/final_report.json
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
