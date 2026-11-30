@@ -51,9 +51,14 @@ jobs:
           python - <<'PY'
           import os, requests, zipfile, io, json
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
-          requested=os.environ.get("TOPIC","").strip()
-          prefix="[LTX25 MULTISHOT]"
-          if requested.startswith(prefix): requested=requested[len(prefix):].strip().lstrip(":").strip()
+          import re
+          def normalize_topic(value):
+              value=(value or "").strip()
+              prefix="[LTX25 MULTISHOT]"
+              if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
+              value=re.split(r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)).*$",value,flags=re.I,maxsplit=1)[0]
+              return " ".join(value.split())[:400]
+          requested=normalize_topic(os.environ.get("TOPIC",""))
           headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
           base=f"https://api.github.com/repos/{repo}"
           runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=50",headers=headers,timeout=30)
@@ -86,9 +91,18 @@ jobs:
               if os.path.exists(report_path):
                   try:
                       report=json.load(open(report_path,encoding="utf-8"))
+                      event=os.environ.get("GITHUB_EVENT_NAME","")
                       if report.get("status")=="GENERATED_METADATA_VALIDATED":
-                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
+                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
                           print("This topic already has a completed MP4; scheduled retry will not regenerate it.")
+                      elif report.get("status")=="WAITING_FOR_QUOTA" and event=="schedule":
+                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
+                          print("Provider quota cooldown is active; scheduled retry skipped. Use workflow_dispatch for an intentional manual retry.")
+                      elif report.get("status")=="WAITING_FOR_QUOTA":
+                          os.remove(report_path)
+                          wait_path="output/quota_wait.json"
+                          if os.path.exists(wait_path): os.remove(wait_path)
+                          print("Manual retry requested: retaining completed shot checkpoints and clearing the previous wait marker.")
                   except Exception as exc: print("Could not read prior report:",exc)
               break
           if not restored and os.environ.get("GITHUB_EVENT_NAME")=="schedule":
@@ -111,10 +125,12 @@ jobs:
           from gradio_client.exceptions import AppError
           import edge_tts
 
+          import re
           raw_topic=os.environ.get("TOPIC","").strip()
           topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").strip().lstrip(":").strip()
-          if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
+          topic=re.split(r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)).*$",topic,flags=re.I,maxsplit=1)[0]
           topic=" ".join(topic.split())[:400]
+          if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
           (Path("output")/"topic.txt").write_text(topic+"\n",encoding="utf-8")
           account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; cf_token=os.environ["CLOUDFLARE_API_TOKEN"]
           out=Path("output"); shots=out/"shots"
@@ -239,7 +255,7 @@ jobs:
               else:
                   payload={"model":model,"prompt":prompt,"mode":"text","seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
                   print(f"Agnes fallback shot {idx}: keyframe hosting unavailable; using the fixed character description.",flush=True)
-              create_deadline=time.time()+70*60
+              create_deadline=time.time()+4*60
               task=None
               attempt=0
               while time.time()<create_deadline:
@@ -259,8 +275,18 @@ jobs:
                       continue
                   raise RuntimeError(f"Agnes task creation failed HTTP {response.status_code}: {json.dumps(error)[:1000]}")
               if task is None:
-                  print("Agnes queue remained unavailable for 70 minutes; preserving completed checkpoints for the next scheduled retry.",flush=True)
-                  return None
+                  from datetime import datetime, timezone, timedelta
+                  retry_at=(datetime.now(timezone.utc)+timedelta(hours=6)).isoformat()
+                  state={"status":"WAITING_FOR_QUOTA","topic":topic,"blocked_provider":"Agnes Video 2.5 Flash",
+                    "blocked_at_shot":idx,"completed_shots":completed,"retry_after_utc":retry_at,
+                    "reason":"Agnes returned retryable queue/rate-limit responses throughout the bounded retry window."}
+                  (out/"quota_wait.json").write_text(json.dumps(state,indent=2),encoding="utf-8")
+                  report={"status":"WAITING_FOR_QUOTA","topic":topic,"shots_generated":len(completed),
+                    "blocked_at_shot":idx,"retry_after_utc":retry_at,
+                    "reason":"No video provider accepted the next shot; completed checkpoints were preserved."}
+                  (out/"production_report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+                  print(json.dumps(state,indent=2),flush=True)
+                  raise SystemExit(2)
               video_id=task.get("video_id") or task.get("id") or task.get("task_id")
               if not video_id: raise RuntimeError(f"Agnes returned no video_id: {json.dumps(task)[:1000]}")
               print("Agnes accepted video task:",video_id,flush=True)
@@ -331,11 +357,7 @@ jobs:
               if use_agnes:
                   result=generate_agnes_shot(motion,previous,idx)
                   if result is None:
-                      state={"status":"WAITING_FOR_AGNES_QUEUE","blocked_at_shot":idx,
-                        "completed_shots":completed,"next_retry":"next scheduled run"}
-                      (out/"quota_wait.json").write_text(json.dumps(state,indent=2))
-                      print(json.dumps(state,indent=2),flush=True)
-                      raise SystemExit(0)
+                      raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
                   shot_provider="Agnes Video 2.5 Flash"
               else:
                   try:
@@ -348,11 +370,7 @@ jobs:
                           use_agnes=True
                           result=generate_agnes_shot(motion,previous,idx)
                           if result is None:
-                              state={"status":"WAITING_FOR_AGNES_QUEUE","blocked_at_shot":idx,
-                                "completed_shots":completed,"reason":message,"next_retry":"next scheduled run"}
-                              (out/"quota_wait.json").write_text(json.dumps(state,indent=2))
-                              print(json.dumps(state,indent=2),flush=True)
-                              raise SystemExit(0)
+                              raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
                           shot_provider="Agnes Video 2.5 Flash"
                       else:
                           raise
@@ -450,6 +468,7 @@ jobs:
             output/script_plan.json
             output/youtube_package.json
             output/production_report.json
+            output/quota_wait.json
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
