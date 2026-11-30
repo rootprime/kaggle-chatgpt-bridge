@@ -1,0 +1,16 @@
+name: Produce a cinematic anime Short
+description: Submit one topic to the automated Short production pipeline
+title: "[LTX25 MULTISHOT] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Put the topic after the title prefix. The issue title is the authoritative topic input. The workflow checkpoints generated scenes and resumes on scheduled retries when provider quota allows.
+  - type: textarea
+    id: context
+    attributes:
+      label: Optional context
+      description: Add target audience, angle, or key facts. This field is informational; the current renderer uses the issue title as its topic.
+      placeholder: Optional supporting context
+    validations:
+      required: false
