@@ -162,8 +162,7 @@ jobs:
             for scene in script_plan["scenes"]:
                 if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
             (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
-            scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
-            narration=script_plan["narration"]
+            print("Generated topic-specific script plan with Cloudflare Workers AI model",model_id)
   
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
           narration=script_plan["narration"]
