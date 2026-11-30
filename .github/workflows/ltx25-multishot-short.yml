@@ -184,10 +184,15 @@ jobs:
              "caveat":"The survey covered companies with at least $1B annual revenue and 1,000 employees; do not generalize its percentages to all small businesses."}
           ]
           script_path=Path("output")/"script_plan.json"
+          script_plan={}
           if script_path.exists():
-              script_plan=json.loads(script_path.read_text(encoding="utf-8"))
-              print("Reusing the topic-matched saved script plan; no regeneration.")
-          else:
+              candidate=json.loads(script_path.read_text(encoding="utf-8"))
+              if candidate.get("research_version")==2:
+                  script_plan=candidate
+                  print("Reusing the current research-grounded script plan; no regeneration.")
+              else:
+                  print("Saved script plan predates research grounding; regenerating it.")
+          if not script_plan:
               plan_prompt = (
                 "Create a compelling 24-second vertical anime technology explainer for YouTube Shorts. "
                 "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
@@ -232,6 +237,7 @@ jobs:
           if not (40<=narration_words<=58):
               raise RuntimeError(f"Script narration must fit a 24-second Short (40-58 words); got {narration_words}.")
           script_plan["research_sources"]=research_sources
+          script_plan["research_version"]=2
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
