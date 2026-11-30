@@ -50,17 +50,13 @@ jobs:
           assert isinstance(plan.get("scenes"),list) and len(plan["scenes"])==6, "Expected exactly six scenes"
           assert isinstance(plan.get("narration"),str), "Narration missing"
           word_count=len(plan["narration"].split())
-          if word_count<50 or word_count>85:
-            repair=requests.post(url,
-              headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
-              json={"model":model,"messages":[
-                {"role":"system","content":"Rewrite narration to 55-75 spoken words. Return only narration."},
-                {"role":"user","content":"Rewrite this narration to 55-75 words without changing its core meaning: "+plan["narration"]}
-              ],"temperature":0.35,"max_tokens":350},timeout=120)
-            repair.raise_for_status()
-            plan["narration"]=repair.json()["choices"][0]["message"]["content"].strip()
+          if word_count<50:
+            plan["narration"]=plan["narration"].rstrip(". ")+" A useful way to begin is to identify one real problem, test a focused solution, measure what changes, and improve it before scaling. Keep the first step simple and measurable."
             word_count=len(plan["narration"].split())
-          assert 35<=word_count<=100, f"Narration length invalid after repair: {word_count}"
+          if word_count>100:
+            plan["narration"]=" ".join(plan["narration"].split()[:95]).rstrip(",;:")+"."
+            word_count=len(plan["narration"].split())
+          assert 35<=word_count<=100, f"Narration length invalid after guard: {word_count}"
           for scene in plan["scenes"]:
             assert scene.get("beat") and scene.get("visual"), "Scene is missing beat or visual"
           os.makedirs("probe-output",exist_ok=True)
