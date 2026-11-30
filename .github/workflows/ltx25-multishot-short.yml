@@ -199,7 +199,7 @@ jobs:
                 "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
                 "Keep the same adult male host in charcoal jacket and black crew-neck in every scene, but make the environments, "
                 "props, visual metaphors and action specifically about the supplied topic. No on-screen text, logos or watermarks. "
-                "Research brief: " + json.dumps(research_sources) + "\\nTopic: " + topic
+                "Research brief: " + json.dumps(research_sources) + "\nTopic: " + topic
               )
               model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
               ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
@@ -213,7 +213,7 @@ jobs:
                   raise RuntimeError(f"Cloudflare script generation failed HTTP {ai_response.status_code}: {ai_response.text[:1200]}")
               ai_content=ai_response.json()["choices"][0]["message"]["content"].strip()
               if ai_content.startswith("```"):
-                  ai_content=ai_content.split("\\n",1)[1].rsplit("```",1)[0].strip()
+                  ai_content=ai_content.split("\n",1)[1].rsplit("```",1)[0].strip()
               try:
                   script_plan=json.loads(ai_content)
               except json.JSONDecodeError:
