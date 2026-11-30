@@ -264,7 +264,7 @@ jobs:
               else:
                   payload={"model":model,"prompt":prompt,"mode":"text","seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
                   print(f"Agnes fallback shot {idx}: keyframe hosting unavailable; using the fixed character description.",flush=True)
-              create_deadline=time.time()+4*60
+              create_deadline=time.time()+12*60
               task=None
               attempt=0
               while time.time()<create_deadline:
@@ -285,7 +285,7 @@ jobs:
                   raise RuntimeError(f"Agnes task creation failed HTTP {response.status_code}: {json.dumps(error)[:1000]}")
               if task is None:
                   from datetime import datetime, timezone, timedelta
-                  retry_at=(datetime.now(timezone.utc)+timedelta(hours=6)).isoformat()
+                  retry_at=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
                   state={"status":"WAITING_FOR_QUOTA","topic":topic,"blocked_provider":"Agnes Video 2.5 Flash",
                     "blocked_at_shot":idx,"completed_shots":completed,"retry_after_utc":retry_at,
                     "reason":"Agnes returned retryable queue/rate-limit responses throughout the bounded retry window."}
