@@ -68,59 +68,86 @@ jobs:
           base=f"https://api.github.com/repos/{repo}"
           runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=50",headers=headers,timeout=30)
           runs.raise_for_status()
-          restored=False
+          candidates=[]
+          latest_aux=None
+          latest_aux_time=""
           for run in runs.json().get("workflow_runs",[]):
               if str(run["id"])==current or run.get("status")!="completed": continue
               arts=requests.get(f"{base}/actions/runs/{run['id']}/artifacts?per_page=100",headers=headers,timeout=30)
               arts.raise_for_status()
-              art=next((a for a in arts.json().get("artifacts",[]) if a["name"]=="ltx25-multishot-short" and not a["expired"]),None)
-              if not art: continue
-              blob=requests.get(art["archive_download_url"],headers=headers,timeout=120)
-              blob.raise_for_status()
-              with zipfile.ZipFile(io.BytesIO(blob.content)) as z:
-                  topic_member=next((n for n in z.namelist() if n.endswith("topic.txt")),None)
-                  if not topic_member:
-                      print(f"Skipping legacy checkpoint artifact {art['id']}: no topic identity.")
-                      continue
-                  checkpoint_topic=z.read(topic_member).decode("utf-8").strip()
-                  checkpoint_identity=normalize_topic(checkpoint_topic)
-                  if requested and checkpoint_identity.casefold()!=requested.casefold():
-                      print(f"Skipping checkpoint for different topic: {checkpoint_topic!r}")
-                      continue
-                  z.extractall("output")
-              requested=checkpoint_identity
+              for art in arts.json().get("artifacts",[]):
+                  if art.get("name")!="ltx25-multishot-short" or art.get("expired"): continue
+                  blob=requests.get(art["archive_download_url"],headers=headers,timeout=120)
+                  blob.raise_for_status()
+                  archive=blob.content
+                  try:
+                      with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                          names=set(z.namelist())
+                          topic_member=next((n for n in names if n.endswith("topic.txt")),None)
+                          if not topic_member: continue
+                          checkpoint_topic=z.read(topic_member).decode("utf-8").strip()
+                          checkpoint_identity=normalize_topic(checkpoint_topic)
+                          if requested and checkpoint_identity.casefold()!=requested.casefold(): continue
+                          shot_count=0
+                          for idx in range(1,7):
+                              if any(n.endswith(f"shots/shot_{idx}.mp4") for n in names) and any(n.endswith(f"shots/shot_{idx}_last_frame.png") for n in names):
+                                  shot_count=idx
+                              else:
+                                  break
+                          created=run.get("created_at","")
+                          report_member=next((n for n in names if n.endswith("production_report.json")),None)
+                          report=None
+                          if report_member:
+                              try: report=json.loads(z.read(report_member).decode("utf-8"))
+                              except Exception: report=None
+                          if report and report.get("status")=="WAITING_FOR_QUOTA" and created>=latest_aux_time:
+                              latest_aux=(archive,report,checkpoint_topic)
+                              latest_aux_time=created
+                          candidates.append((shot_count,created,int(art.get("size_in_bytes",0)),archive,checkpoint_topic,report,art.get("id"),run.get("id")))
+                  except zipfile.BadZipFile:
+                      print(f"Skipping unreadable checkpoint artifact {art.get('id')}.")
+          if candidates:
+              best=max(candidates,key=lambda item:(item[0],item[1],item[2]))
+              shot_count,created,size,archive,checkpoint_topic,report,artifact_id,run_id=best
+              with zipfile.ZipFile(io.BytesIO(archive)) as z: z.extractall("output")
+              checkpoint_identity=normalize_topic(checkpoint_topic)
               with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-                  env.write("TOPIC="+checkpoint_identity.replace("\n"," ").strip()+"\n")
-              print(f"Restored topic-matched checkpoint from run {run['id']} / artifact {art['id']}: {checkpoint_topic}")
-              restored=True
+                  env.write("TOPIC="+checkpoint_identity.replace("\\n"," ").strip()+"\\n")
+              print(f"Restored the most complete topic-matched checkpoint: {shot_count}/6 shots from run {run_id} / artifact {artifact_id} (created {created}, {size} bytes).")
+              if latest_aux and latest_aux_time>created:
+                  aux_archive,aux_report,aux_topic=latest_aux
+                  with zipfile.ZipFile(io.BytesIO(aux_archive)) as z:
+                      for member in z.namelist():
+                          if member.endswith("production_report.json") or member.endswith("quota_wait.json"):
+                              target=os.path.join("output",os.path.basename(member))
+                              with open(target,"wb") as handle: handle.write(z.read(member))
+                  print("Applied the newest provider cooldown metadata without replacing the better shot checkpoint.")
               report_path="output/production_report.json"
               if os.path.exists(report_path):
                   try:
                       report=json.load(open(report_path,encoding="utf-8"))
                       event=os.environ.get("GITHUB_EVENT_NAME","")
-                      if report.get("status")=="GENERATED_METADATA_VALIDATED":
-                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
-                          print("This topic already has a completed MP4; scheduled retry will not regenerate it.")
+                      if report.get("status")=="GENERATED_METADATA_VALIDATED" and shot_count>=6:
+                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
+                          print("This topic already has a completed six-shot MP4; scheduled retry will not regenerate it.")
                       elif report.get("status")=="WAITING_FOR_QUOTA":
                           from datetime import datetime, timezone
                           retry_after=report.get("retry_after_utc")
                           cooldown_active=bool(retry_after and datetime.now(timezone.utc)<datetime.fromisoformat(retry_after))
                           if event=="schedule" and cooldown_active:
-                              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
+                              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
                               print("Provider quota cooldown is active; scheduled retry skipped until "+retry_after)
                           else:
                               os.remove(report_path)
                               wait_path="output/quota_wait.json"
                               if os.path.exists(wait_path): os.remove(wait_path)
-                              print("Retry window reached or manually requested: retaining completed shot checkpoints and clearing the previous wait marker.")
+                              print("Retry window reached or manually requested: preserving the best shot checkpoint and clearing the old wait marker.")
                   except Exception as exc: print("Could not read prior report:",exc)
-              break
-          if not restored and os.environ.get("GITHUB_EVENT_NAME")=="schedule":
-              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
+          elif os.environ.get("GITHUB_EVENT_NAME")=="schedule":
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
               print("No topic-scoped checkpoint exists; scheduled run safely skipped.")
-          elif not restored:
+          else:
               print("No checkpoint for this topic; starting a clean production run.")
-          PY
       - name: Generate six chained 4-second LTX-2.5 shots with quota guards
         if: env.SKIP_PRODUCTION != 'true'
         run: |
