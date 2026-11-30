@@ -28,13 +28,13 @@ jobs:
           checked=0
           for step in steps:
             run=step.get("run","")
-            marker="python - <<'PY'\\n"
+            marker="python - <<'PY'\n"
             pos=0
             while True:
               begin=run.find(marker,pos)
               if begin<0: break
               body_start=begin+len(marker)
-              close=re.search(r"\\n[ \\t]*PY(?:\\r?\\n|$)",run[body_start:])
+              close=re.search(r"\n[ \t]*PY(?:\r?\n|$)",run[body_start:])
               if close:
                 source=run[body_start:body_start+close.start()]
                 pos=body_start+close.end()
