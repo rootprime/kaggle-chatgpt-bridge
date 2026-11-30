@@ -175,6 +175,15 @@ jobs:
   
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
           narration=script_plan["narration"]
+          yt_title=str(script_plan.get("title") or topic).strip()[:100]
+          yt_description=str(script_plan.get("description") or ("A short cinematic explainer about "+topic+".")).strip()[:4500]
+          yt_tags=script_plan.get("hashtags") or []
+          if isinstance(yt_tags,str): yt_tags=[x.strip() for x in yt_tags.replace(","," ").split() if x.strip()]
+          if not isinstance(yt_tags,list): yt_tags=[]
+          yt_tags=[str(x).strip().lstrip("#") for x in yt_tags if str(x).strip()][:15]
+          youtube_package={"title":yt_title,"description":yt_description,"hashtags":["#"+x.replace(" ","") for x in yt_tags],
+            "topic":topic,"status":"DRAFT_READY_NOT_PUBLISHED"}
+          (Path("output")/"youtube_package.json").write_text(json.dumps(youtube_package,indent=2),encoding="utf-8")
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
           ref_path=out/"character_reference.png"
@@ -336,6 +345,7 @@ jobs:
             output/original_score.wav
             output/narration.txt
             output/script_plan.json
+            output/youtube_package.json
             output/production_report.json
             output/topic.txt
             output/frame_*.jpg
