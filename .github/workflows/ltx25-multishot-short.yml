@@ -7,7 +7,7 @@ on:
   issues:
     types: [opened]
   schedule:
-    - cron: '10 15 * * *'  # daily retry; anonymous ZeroGPU quota is daily
+    - cron: '*/15 * * * *'  # retry checkpoint every 15 minutes; provider quota is respected
   workflow_dispatch:
     inputs:
       topic:
@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       CURRENT_RUN_ID: ${{ github.run_id }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -137,8 +138,9 @@ jobs:
                   nh=int(w/(2/3)); y=(h-nh)//2; im=im.crop((0,y,w,y+nh))
               im.resize((512,768),Image.Resampling.LANCZOS).save(ref_path)
 
-          client=Client("Lightricks/LTX-2.5",httpx_kwargs={"timeout":1200})
-          print("Connected to public LTX-2.5 anonymously. Reading live API schema.")
+          hf_token=os.environ.get("HF_TOKEN") or None
+          client=Client("Lightricks/LTX-2.5",token=hf_token,httpx_kwargs={"timeout":1200})
+          print("Connected to public LTX-2.5 using the configured Hugging Face token." if hf_token else "Connected anonymously; no HF_TOKEN secret is configured.")
           client.view_api()
           previous=ref_path
           generation_records=[]
