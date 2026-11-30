@@ -175,6 +175,14 @@ jobs:
             "subtle short stubble, focused intelligent eyes, charcoal tailored jacket, black crew-neck. Preserve exact identity, "
             "age, facial structure, hairstyle and wardrobe across every shot. Premium Japanese anime feature-film realism, "
             "mature proportions, cinematic navy and restrained amber lighting.")
+          research_sources=[
+            {"publisher":"Anthropic","title":"The 2026 State of AI Agents: Going Deeper","url":"https://claude.com/resources/guides/the-2026-state-of-ai-agents-report/research-insights-part-ii-going-deeper",
+             "facts":["56% of respondents plan research and reporting agent use cases","60% identify data analysis and report generation as impactful","48% identify internal process automation as impactful"],
+             "caveat":"Survey findings describe respondent expectations and reported use cases, not guaranteed outcomes for every business."},
+            {"publisher":"UiPath","title":"2026 AI Adoption & Orchestration Survey","url":"https://www.uipath.com/newsroom/uipath-ai-adoption-orchestration-survey-2026",
+             "facts":["Survey of 590 senior technology practitioners at large companies","38% cite data quality, 37% workflow integration, and 33% governance as adoption challenges","Only 29% say orchestration is fully embedded"],
+             "caveat":"The survey covered companies with at least $1B annual revenue and 1,000 employees; do not generalize its percentages to all small businesses."}
+          ]
           script_path=Path("output")/"script_plan.json"
           if script_path.exists():
               script_plan=json.loads(script_path.read_text(encoding="utf-8"))
@@ -184,8 +192,8 @@ jobs:
             plan_prompt = (
               "Create a compelling 24-second vertical anime technology explainer for YouTube Shorts. "
               "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
-              "narration must be 55-75 words, conversational, factual where possible, no unsupported precise claims, "
-              "strong first-second hook, clear explanation, practical payoff and memorable closing. "
+              "narration must be 45-58 words, conversational, evidence-grounded, no unsupported precise claims, "
+              "strong first-second hook, explain that businesses pay for measurable workflow outcomes rather than an agent itself, show one practical service opportunity, and end with a memorable action. Use only the supplied research facts, attribute survey claims, and make no guaranteed-income promises. "
               "scenes must be an array of exactly 6 objects, each with beat and visual strings. "
               "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
               "Keep the same adult male host in charcoal jacket and black crew-neck in every scene, but make the environments, "
@@ -217,15 +225,13 @@ jobs:
             if not isinstance(script_plan.get("narration"),str):
                 raise RuntimeError("Script plan narration is missing.")
             narration_words=len(script_plan["narration"].split())
-            if narration_words<50:
-                script_plan["narration"]=script_plan["narration"].rstrip(". ")+" A useful way to begin is to identify one real problem, test a focused solution, measure what changes, and improve it before scaling. Keep the first step simple and measurable."
-                narration_words=len(script_plan["narration"].split())
-            if narration_words>100:
-                script_plan["narration"]=" ".join(script_plan["narration"].split()[:95]).rstrip(",;:")+"." 
-                narration_words=len(script_plan["narration"].split())
-            if not (35<=narration_words<=100):
-                raise RuntimeError(f"Script narration remains outside the 35-100 word safety range: {narration_words}")
-            for scene in script_plan["scenes"]:
+            if narration_words>58:
+              script_plan["narration"]=" ".join(script_plan["narration"].split()[:58]).rstrip(",;:")+"." 
+              narration_words=len(script_plan["narration"].split())
+          if not (40<=narration_words<=58):
+              raise RuntimeError(f"Script narration must fit a 24-second Short (40-58 words); got {narration_words}.")
+          script_plan["research_sources"]=research_sources
+          for scene in script_plan["scenes"]:
                 if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
             (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
             print("Generated topic-specific script plan with Cloudflare Workers AI model",model_id)
@@ -233,7 +239,7 @@ jobs:
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
           narration=script_plan["narration"]
           yt_title=str(script_plan.get("title") or topic).strip()[:100]
-          yt_description=str(script_plan.get("description") or ("A short cinematic explainer about "+topic+".")).strip()[:4500]
+          yt_description=(str(script_plan.get("description") or ("A short cinematic explainer about "+topic+".")).strip()+"\\n\\nResearch sources:\\n"+"\\n".join("- "+x["publisher"]+": "+x["title"]+" — "+x["url"] for x in research_sources))[:4500]
           yt_tags=script_plan.get("hashtags") or []
           if isinstance(yt_tags,str): yt_tags=[x.strip() for x in yt_tags.replace(","," ").split() if x.strip()]
           if not isinstance(yt_tags,list): yt_tags=[]
