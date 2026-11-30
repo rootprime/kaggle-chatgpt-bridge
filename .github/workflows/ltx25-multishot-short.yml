@@ -1,0 +1,206 @@
+name: LTX-2.5 multi-shot anime Short production
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic for the finished cinematic Short"
+        required: true
+        type: string
+        default: "Earn using AI agents in 2027"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  produce-multishot:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'Earn using AI agents in 2027' }}
+
+    steps:
+      - name: Install production dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy edge-tts
+
+      - name: Generate five chained LTX-2.5 shots with quota guards
+        run: |
+          set -euo pipefail
+          mkdir -p output/shots
+          python - <<'PY'
+          import os, json, time, shutil, subprocess, asyncio, wave
+          from pathlib import Path
+          import requests, base64, numpy as np
+          from PIL import Image
+          from huggingface_hub import get_zero_gpu_quota
+          from gradio_client import Client, handle_file
+          import edge_tts
+
+          token=os.environ["HF_TOKEN"]
+          if not token: raise RuntimeError("HF_TOKEN missing; stopping.")
+          topic=next((x.strip() for x in os.environ["TOPIC"].splitlines() if x.strip()),"Earn using AI agents in 2027")[:400]
+          account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; cf_token=os.environ["CLOUDFLARE_API_TOKEN"]
+          out=Path("output"); shots=out/"shots"
+          def quota():
+              q=get_zero_gpu_quota(token=token)
+              left=int(q.remaining)
+              print(f"Authenticated ZeroGPU quota now: {left}s; reset={q.resets_at}",flush=True)
+              return left, str(q.resets_at)
+
+          remaining, reset_at=quota()
+          if remaining < 75:
+              raise RuntimeError(f"Safe preflight stop: {remaining}s available; one LTX shot requires at least 75s headroom. No inference submitted.")
+
+          character=("The same clearly adult 35-year-old male technology founder: angular face, defined jaw, dark swept-back hair, "
+            "subtle short stubble, focused intelligent eyes, charcoal tailored jacket, black crew-neck. Preserve exact identity, "
+            "age, facial structure, hairstyle and wardrobe across every shot. Premium Japanese anime feature-film realism, "
+            "mature proportions, cinematic navy and restrained amber lighting.")
+          scenes=[
+            ("HOOK","Extreme close-up. The founder's eyes catch reflections of hundreds of disconnected business systems; he turns toward camera with a focused, urgent expression."),
+            ("DISCOVERY","Medium shot. The founder pivots toward a dark glass wall as the first luminous autonomous-agent node awakens; subtle shoulder and hand movement."),
+            ("ORCHESTRATION","Dynamic medium-wide shot. He raises his right hand; multiple streams of light connect research, analysis, planning and execution agents into one coordinated network."),
+            ("EXECUTION","Tracking shot. The founder walks through the operations studio while agent stations activate in sequence; screens show abstract light patterns only, no readable text."),
+            ("PAYOFF","Hero shot. The network converges into a brilliant but controlled central intelligence; the founder lowers his hand and watches the now-coordinated system with quiet confidence.")
+          ]
+
+          # Create one canonical portrait reference.
+          ref_prompt=("Vertical portrait anime feature-film frame. "+character+" Standing in a sophisticated high-rise AI operations studio at night, "
+            "luminous autonomous-agent network in the background, full upper body visible, hands natural and visible, premium detailed painterly realism. "
+            "No words, letters, typography, logos, watermarks. Topic: "+topic)
+          url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+          rr=requests.post(url,headers={"Authorization":"Bearer "+cf_token},json={"prompt":ref_prompt,"steps":4},timeout=300)
+          if not rr.ok: raise RuntimeError(f"Reference image failed HTTP {rr.status_code}: {rr.text[:1000]}")
+          enc=(rr.json().get("result") or {}).get("image")
+          if not enc: raise RuntimeError("Cloudflare FLUX returned no reference image.")
+          (out/"character_reference.png").write_bytes(base64.b64decode(enc))
+          im=Image.open(out/"character_reference.png").convert("RGB")
+          w,h=im.size
+          if w/h>2/3:
+              nw=int(h*2/3); x=(w-nw)//2; im=im.crop((x,0,x+nw,h))
+          else:
+              nh=int(w/(2/3)); y=(h-nh)//2; im=im.crop((0,y,w,y+nh))
+          im.resize((512,768),Image.Resampling.LANCZOS).save(out/"character_reference.png")
+
+          client=Client("Lightricks/LTX-2.5",token=token,httpx_kwargs={"timeout":1200})
+          print("Connected to LTX-2.5. Reading live API schema.")
+          client.view_api()
+          previous=out/"character_reference.png"
+          generation_records=[]
+          start=time.time()
+
+          for idx,(beat,visual) in enumerate(scenes,1):
+              left, reset_at=quota()
+              if left < 75:
+                  raise RuntimeError(f"Quota guard stopped before shot {idx}: {left}s remain, minimum 75s headroom. {idx-1} shots generated; no over-quota request submitted.")
+              motion=(f"One continuous cinematic shot, no cuts. {character} "
+                f"Shot direction: {visual} The story topic is {topic}. "
+                "Preserve the exact same face, hair, facial hair, age and charcoal jacket from the input image. "
+                "Natural human movement, clear purposeful action, subtle breathing, realistic hands and fingers, stable facial identity, "
+                "fluid body mechanics, cinematic camera movement, volumetric light, detailed anime film animation. "
+                "No text, no captions, no readable letters, no logos, no watermarks, no face morphing, no extra fingers.")
+              print(f"Submitting shot {idx}/5: {beat}",flush=True)
+              job=client.submit(motion,handle_file(str(previous)),768,512,3.0,42+idx,"conv",False,False,False,api_name="/run")
+              result=job.result()
+              print("Raw LTX result:",repr(result)[:1200],flush=True)
+              video_path=result[0] if isinstance(result,(tuple,list)) else result
+              if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
+              if not video_path or not Path(str(video_path)).exists():
+                  raise RuntimeError(f"LTX shot {idx} returned no local video file: {repr(result)[:1000]}")
+              raw=shots/f"shot_{idx}_raw.mp4"; shutil.copyfile(str(video_path),raw)
+              normalized=shots/f"shot_{idx}.mp4"
+              subprocess.run(["ffmpeg","-y","-i",str(raw),"-vf",
+                "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,format=yuv420p",
+                "-r","24","-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","160k",
+                "-ar","44100","-ac","2","-movflags","+faststart",str(normalized)],
+                check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json",str(normalized)],text=True))
+              v=next(s for s in probe["streams"] if s["codec_type"]=="video")
+              a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
+              if (v["width"],v["height"])!=(720,1280): raise RuntimeError(f"Shot {idx} dimensions invalid: {v}")
+              if not a: raise RuntimeError(f"Shot {idx} lacks native audio.")
+              # Extract the final frame to condition the next shot: continuity bridge.
+              next_ref=shots/f"shot_{idx}_last_frame.png"
+              subprocess.run(["ffmpeg","-y","-sseof","-0.08","-i",str(normalized),"-frames:v","1",str(next_ref)],
+                check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              if not next_ref.exists() or next_ref.stat().st_size<1000: raise RuntimeError(f"Could not extract continuity frame from shot {idx}.")
+              previous=next_ref
+              generation_records.append({"shot":idx,"beat":beat,"duration_seconds":float(probe["format"]["duration"]),
+                "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"continuity_input":str(previous)})
+              print(f"Shot {idx} generated and chained.",flush=True)
+
+          # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
+          concat=out/"shots_concat.txt"
+          concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\n" for i in range(1,len(scenes)+1)))
+          subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-movflags","+faststart",str(out/"ltx_native_assembly.mp4")],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          narration=(f"What if your AI agents could do more than answer questions? Imagine a system built to research, plan, analyze and execute. "
+            f"Each agent has a role. Every result moves the next task forward. Instead of juggling disconnected tools, you orchestrate one intelligent workflow. "
+            f"The advantage in 2027 won't be using more AI. It will be building systems that make AI work together.")
+          (out/"narration.txt").write_text(narration)
+          async def make_voice():
+              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-3%",volume="+0%").save(str(out/"voice.mp3"))
+          asyncio.run(make_voice())
+
+          # Soft original synth bed; keep model-generated native audio audible underneath.
+          sr=44100; dur=15.5; t=np.arange(int(sr*dur),dtype=np.float32)/sr
+          music=np.zeros_like(t)
+          for k,f in enumerate((55.0,82.41,110.0,164.81)):
+              music += (0.018/(k+1))*np.sin(2*np.pi*f*t + 0.15*np.sin(2*np.pi*0.08*t))
+          env=np.minimum(1,t/1.5)*np.minimum(1,np.maximum(0,dur-t)/1.8)
+          music*=env
+          with wave.open(str(out/"original_score.wav"),"wb") as wf:
+              wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+              wf.writeframes((np.clip(music,-0.2,0.2)*32767).astype(np.int16).tobytes())
+
+          # Final mix: preserve native scene audio, place narration forward, score low.
+          subprocess.run(["ffmpeg","-y","-i",str(out/"ltx_native_assembly.mp4"),"-i",str(out/"voice.mp3"),"-i",str(out/"original_score.wav"),
+            "-filter_complex","[0:a]volume=0.30,aresample=44100[model];[1:a]volume=1.15,aresample=44100[voice];[2:a]volume=0.20,aresample=44100[score];[model][voice][score]amix=inputs=3:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+            "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(out/"final_short.mp4")],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+
+          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate","-of","json",str(out/"final_short.mp4")],text=True))
+          v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
+          duration=float(p["format"]["duration"])
+          assert v["codec_name"]=="h264" and (v["width"],v["height"])==(720,1280)
+          assert a["codec_name"]=="aac" and 12<=duration<=20, f"Unexpected final duration {duration}"
+          for sec,name in [(1,"frame_01.jpg"),(4,"frame_04.jpg"),(7,"frame_07.jpg"),(10,"frame_10.jpg"),(13,"frame_13.jpg")]:
+              subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
+                check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={"status":"GENERATED_METADATA_VALIDATED","topic":topic,"model":"Lightricks/LTX-2.5",
+            "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
+            "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
+            "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
+            "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
+            "visual_review":"required before calling publish-ready"}
+          (out/"production_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Upload finished Short and quality evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx25-multishot-short
+          path: |
+            output/final_short.mp4
+            output/ltx_native_assembly.mp4
+            output/character_reference.png
+            output/shots/*
+            output/voice.mp3
+            output/original_score.wav
+            output/narration.txt
+            output/production_report.json
+            output/frame_*.jpg
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
