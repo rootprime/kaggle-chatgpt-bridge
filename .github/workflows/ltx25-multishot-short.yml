@@ -108,7 +108,7 @@ jobs:
             ("ORCHESTRATION","Dynamic medium-wide shot. He raises his right hand; multiple streams of light connect research, analysis, planning and execution agents into one coordinated network."),
             ("EXECUTION","Tracking shot. The founder walks through the operations studio while agent stations activate in sequence; screens show abstract light patterns only, no readable text."),
             ("PAYOFF","Hero shot. The network converges into a brilliant but controlled central intelligence; the founder lowers his hand and watches the now-coordinated system with quiet confidence."),
-  ("FUTURE","Final cinematic wide shot. The founder stands before a vast living network of autonomous agents working in harmony; camera slowly pushes in as he turns toward the horizon, confident and purposeful.")
+            ("FUTURE","Final cinematic wide shot. The founder stands before a vast living network of autonomous agents working in harmony; camera slowly pushes in as he turns toward the horizon, confident and purposeful.")
           ]
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
