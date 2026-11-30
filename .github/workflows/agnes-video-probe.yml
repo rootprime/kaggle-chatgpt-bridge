@@ -1,0 +1,116 @@
+name: Agnes AI independent video backend probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/agnes-video-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install probe dependencies
+        run: python -m pip install --upgrade requests
+      - name: Verify Agnes model access and generate a real 4-second portrait clip
+        run: |
+          python - <<'PY'
+          import os, requests, time, json, sys
+          from pathlib import Path
+
+          key=os.environ.get("AGNES_API_KEY","").strip()
+          if not key:
+              raise SystemExit("AGNES_API_KEY repository secret is missing.")
+          base="https://apihub.agnes-ai.com"
+          headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"}
+          models=requests.get(base+"/v1/models",headers=headers,timeout=45)
+          print("Model catalogue HTTP:",models.status_code)
+          if not models.ok:
+              print("Sanitized response:",models.text[:1200])
+              raise SystemExit("Agnes key/model access check failed.")
+          data=models.json().get("data",[])
+          ids=[m.get("id") for m in data if isinstance(m,dict)]
+          model="agnes-video-2.5-flash"
+          print("Video model visible:",model in ids)
+          if model not in ids:
+              print("Visible video models:",[x for x in ids if x and "video" in x])
+              raise SystemExit("Free Agnes video model is not available to this key.")
+          payload={
+            "model":model,
+            "prompt":"A premium Japanese anime feature-film shot, vertical 9:16. The same clearly adult 35-year-old male technology founder with angular face, dark swept-back hair, subtle short stubble, focused intelligent eyes, charcoal tailored jacket over a black crew-neck stands in a sophisticated high-rise AI operations studio at night. He slowly turns toward camera, raises one hand and luminous autonomous-agent network nodes awaken behind him, streams of light connect research, planning, analysis and execution. Natural human movement, stable facial identity, fluid body mechanics, cinematic camera push-in, detailed painterly anime realism, navy and restrained amber lighting, volumetric light. No text, no captions, no logos, no watermark, no face morphing.",
+            "mode":"text",
+            "seconds":"4",
+            "size":"720P",
+            "aspect_ratio":"9:16",
+            "seed":20271127,
+            "n":1
+          }
+          r=requests.post(base+"/v1/videos",headers=headers,json=payload,timeout=90)
+          print("Create task HTTP:",r.status_code)
+          if not r.ok:
+              print("Sanitized create response:",r.text[:2000])
+              raise SystemExit("Agnes video task creation failed.")
+          task=r.json()
+          vid=task.get("video_id") or task.get("id")
+          if not vid:
+              print("Create response keys:",list(task.keys()))
+              print("Create response:",json.dumps(task)[:1500])
+              raise SystemExit("No video_id returned by Agnes.")
+          print("Task accepted. Video ID:",vid)
+          deadline=time.time()+18*60
+          result=None
+          while time.time()<deadline:
+              q=requests.get(base+"/agnesapi",headers={"Authorization":f"Bearer {key}"},params={"video_id":vid,"model_name":model},timeout=60)
+              if not q.ok:
+                  print("Poll HTTP:",q.status_code,"response:",q.text[:500])
+                  if q.status_code in (408,429,500,502,503,504,520,522,524):
+                      time.sleep(20); continue
+                  q.raise_for_status()
+              result=q.json()
+              status=result.get("status") or result.get("data",{}).get("status")
+              print("Generation status:",status,flush=True)
+              if status=="completed": break
+              if status=="failed":
+                  print("Failure detail:",json.dumps(result)[:1800])
+                  raise SystemExit("Agnes video generation failed.")
+              time.sleep(12)
+          else:
+              raise SystemExit("Agnes generation timed out after 18 minutes.")
+          url=result.get("url") or (result.get("metadata") or {}).get("url") or (result.get("data") or {}).get("url")
+          if not url:
+              print("Completed response:",json.dumps(result)[:2000])
+              raise SystemExit("Completed task did not expose a video URL.")
+          video=requests.get(url,timeout=180)
+          video.raise_for_status()
+          out=Path("output"); out.mkdir(exist_ok=True)
+          path=out/"agnes_probe.mp4"; path.write_bytes(video.content)
+          if path.stat().st_size<50000: raise SystemExit("Downloaded MP4 is unexpectedly small.")
+          print("Downloaded MP4 bytes:",path.stat().st_size)
+          (out/"agnes_probe_report.json").write_text(json.dumps({
+            "provider":"Agnes AI API","model":model,"task_id":vid,"status":"completed",
+            "bytes":path.stat().st_size,"aspect_ratio_requested":"9:16","seconds_requested":4,
+            "url_host_only":requests.utils.urlparse(url).netloc
+          },indent=2))
+          PY
+      - name: Validate and upload probe
+        if: always()
+        run: |
+          if [ -f output/agnes_probe.mp4 ]; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+            ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height -of json output/agnes_probe.mp4 | tee output/ffprobe.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agnes-video-probe
+          path: output/
+          if-no-files-found: ignore
+          retention-days: 7
+          compression-level: 0
