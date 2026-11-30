@@ -1,9 +1,6 @@
 name: LTX-2.5 multi-shot anime Short production
 
 on:
-  push:
-    paths:
-      - '.github/workflows/ltx25-multishot-short.yml'
   issues:
     types: [opened]
   schedule:
@@ -26,7 +23,7 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -36,7 +33,7 @@ jobs:
       CURRENT_RUN_ID: ${{ github.run_id }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'Earn using AI agents in 2027' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || '' }}
 
     steps:
       - name: Install production dependencies
@@ -49,12 +46,14 @@ jobs:
         run: |
           mkdir -p output
           python - <<'PY'
-          import os, requests, zipfile, io, subprocess
-          from pathlib import Path
+          import os, requests, zipfile, io, json
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
+          requested=os.environ.get("TOPIC","").strip()
+          prefix="[LTX25 MULTISHOT]"
+          if requested.startswith(prefix): requested=requested[len(prefix):].strip().lstrip(":").strip()
           headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
           base=f"https://api.github.com/repos/{repo}"
-          runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=30",headers=headers,timeout=30)
+          runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=50",headers=headers,timeout=30)
           runs.raise_for_status()
           restored=False
           for run in runs.json().get("workflow_runs",[]):
@@ -66,30 +65,37 @@ jobs:
               blob=requests.get(art["archive_download_url"],headers=headers,timeout=120)
               blob.raise_for_status()
               with zipfile.ZipFile(io.BytesIO(blob.content)) as z:
+                  topic_member=next((n for n in z.namelist() if n.endswith("topic.txt")),None)
+                  if not topic_member:
+                      print(f"Skipping legacy checkpoint artifact {art['id']}: no topic identity.")
+                      continue
+                  checkpoint_topic=z.read(topic_member).decode("utf-8").strip()
+                  if requested and checkpoint_topic.casefold()!=requested.casefold():
+                      print(f"Skipping checkpoint for different topic: {checkpoint_topic!r}")
+                      continue
                   z.extractall("output")
-              print(f"Restored checkpoint from run {run['id']} / artifact {art['id']}")
+              requested=checkpoint_topic
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+                  env.write("TOPIC="+checkpoint_topic.replace("\\n"," ").strip()+"\n")
+              print(f"Restored topic-matched checkpoint from run {run['id']} / artifact {art['id']}: {checkpoint_topic}")
               restored=True
+              report_path="output/production_report.json"
+              if os.path.exists(report_path):
+                  try:
+                      report=json.load(open(report_path,encoding="utf-8"))
+                      if report.get("status")=="GENERATED_METADATA_VALIDATED":
+                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
+                          print("This topic already has a completed MP4; scheduled retry will not regenerate it.")
+                  except Exception as exc: print("Could not read prior report:",exc)
               break
-          if not restored: print("No prior multi-shot checkpoint artifact found; starting fresh.")
-          aid=15353366007
-          ar=requests.get(f"{base}/actions/artifacts/{aid}/zip",headers=headers,timeout=120)
-          ar.raise_for_status()
-          with zipfile.ZipFile(io.BytesIO(ar.content)) as z:
-              names=z.namelist()
-              for suffix,target in [("character_reference.png","character_reference.png"),("shot_1_last_frame.png","shots/shot_1_last_frame.png"),("anonymous_shot_2.mp4","shots/shot_2.mp4")]:
-                  src=next((n for n in names if n.endswith(suffix)),None)
-                  dest=os.path.join("output",target)
-                  if src and not os.path.exists(dest):
-                      os.makedirs(os.path.dirname(dest),exist_ok=True)
-                      open(dest,"wb").write(z.read(src))
-          # Create the missing shot-2 continuity frame so shot 2 is reused, not regenerated.
-          shot2=Path("output/shots/shot_2.mp4")
-          frame2=Path("output/shots/shot_2_last_frame.png")
-          if shot2.exists() and not frame2.exists():
-              subprocess.run(["ffmpeg","-y","-sseof","-0.08","-i",str(shot2),"-frames:v","1",str(frame2)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          print("Merged verified anonymous shot 2 checkpoint.")
+          if not restored and os.environ.get("GITHUB_EVENT_NAME")=="schedule":
+              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
+              print("No topic-scoped checkpoint exists; scheduled run safely skipped.")
+          elif not restored:
+              print("No checkpoint for this topic; starting a clean production run.")
           PY
       - name: Generate six chained 4-second LTX-2.5 shots with quota guards
+        if: env.SKIP_PRODUCTION != 'true'
         run: |
           set -euo pipefail
           mkdir -p output/shots
@@ -102,7 +108,11 @@ jobs:
           from gradio_client.exceptions import AppError
           import edge_tts
 
-          topic=next((x.strip() for x in os.environ["TOPIC"].splitlines() if x.strip()),"Earn using AI agents in 2027")[:400]
+          raw_topic=os.environ.get("TOPIC","").strip()
+          topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").strip().lstrip(":").strip()
+          if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
+          topic=" ".join(topic.split())[:400]
+          (Path("output")/"topic.txt").write_text(topic+"\\n",encoding="utf-8")
           account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; cf_token=os.environ["CLOUDFLARE_API_TOKEN"]
           out=Path("output"); shots=out/"shots"
           character=("The same clearly adult 35-year-old male technology founder: angular face, defined jaw, dark swept-back hair, "
@@ -222,9 +232,9 @@ jobs:
           concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\n" for i in range(1,len(scenes)+1)))
           subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-movflags","+faststart",str(out/"ltx_native_assembly.mp4")],
             check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          narration=(f"What if your AI agents could do more than answer questions? Imagine a system built to research, plan, analyze and execute. "
-            f"Each agent has a role. Every result moves the next task forward. Instead of juggling disconnected tools, you orchestrate one intelligent workflow. "
-            f"The advantage in 2027 won't be using more AI. It will be building systems that make AI work together.")
+          narration=(f"The next big shift is this: {topic}. The opportunity is not just knowing about it, but understanding how it works and where it creates real value. "
+            f"Break the challenge into clear steps. Connect the right tools, measure the result, and improve what works. "
+            f"Start with one useful application, prove its value, and build from there. That is how an idea becomes an advantage.")
           (out/"narration.txt").write_text(narration)
           async def make_voice():
               await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-3%",volume="+0%").save(str(out/"voice.mp3"))
@@ -279,6 +289,7 @@ jobs:
             output/original_score.wav
             output/narration.txt
             output/production_report.json
+            output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
           retention-days: 14
