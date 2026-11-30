@@ -6,8 +6,6 @@ on:
       - '.github/workflows/ltx25-multishot-short.yml'
   issues:
     types: [opened]
-  issue_comment:
-    types: [created]
   schedule:
     - cron: '10 15 * * *'
   workflow_dispatch:
@@ -24,7 +22,7 @@ permissions:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]')) || (github.event_name == 'issue_comment' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -78,6 +76,11 @@ jobs:
                   if src and not os.path.exists(dest):
                       os.makedirs(os.path.dirname(dest),exist_ok=True)
                       open(dest,"wb").write(z.read(src))
+          # Create the missing shot-2 continuity frame so shot 2 is reused, not regenerated.
+          shot2=Path("output/shots/shot_2.mp4")
+          frame2=Path("output/shots/shot_2_last_frame.png")
+          if shot2.exists() and not frame2.exists():
+              subprocess.run(["ffmpeg","-y","-sseof","-0.08","-i",str(shot2),"-frames:v","1",str(frame2)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
           print("Merged verified anonymous shot 2 checkpoint.")
           PY
       - name: Generate six chained 4-second LTX-2.5 shots with quota guards
@@ -192,7 +195,7 @@ jobs:
                 "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"continuity_input":str(previous)})
               print(f"Shot {idx} generated and chained.",flush=True)
               new_generated += 1
-              if new_generated >= 3 and idx < len(scenes):
+              if new_generated >= 1 and idx < len(scenes):
                   print(f"Checkpoint saved after shot {idx}. Remaining shots will continue in the next run.",flush=True)
                   raise SystemExit(0)
 
