@@ -7,9 +7,10 @@ This repository contains a checkpointed production pipeline for vertical anime-s
 1. Open **Issues → New issue → Produce a cinematic anime Short**.
 2. Put the topic after the title prefix: `[LTX25 MULTISHOT] Your topic here`.
 3. Submit the issue. The issue title is the authoritative topic input.
-4. GitHub Actions generates a topic-specific script and six-scene storyboard with Cloudflare Workers AI, then generates the chained scenes with LTX-2.5.
-5. The workflow saves checkpoints and resumes on scheduled retries when the public LTX-2.5 quota is available.
-6. Download the `ltx25-multishot-short` artifact from the successful workflow run. Inspect the frames and MP4 before publishing.
+4. GitHub Actions generates a topic-specific script and six-scene storyboard with Cloudflare Workers AI.
+5. LTX-2.5 is attempted first. If its public ZeroGPU quota is exhausted, the workflow switches the remaining scenes to Agnes Video 2.5 Flash. When Cloudinary credentials are available, each Agnes scene is conditioned on the previous scene's final frame.
+6. Completed shots are checkpointed. LTX quota waits and Agnes queue congestion are handled without bypassing provider limits.
+7. Download the `ltx25-multishot-short` artifact from the successful workflow run. Inspect the frames and MP4 before publishing.
 
 Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → Run workflow** and enter a topic in the `topic` field.
 
@@ -25,9 +26,10 @@ Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → 
 ## Current limitations
 
 - Scriptwriting uses Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. It generates a hook, narration, title/description/hashtags and six scene directions. It does not independently research or fact-check claims yet.
-- Video generation depends on public LTX-2.5 ZeroGPU availability and its fair-use quota. Retries respect provider limits; they do not bypass quotas.
-- VideoGen produced an acceptable reference export, but no supported VideoGen API invocation path is wired into GitHub Actions yet. A connected ChatGPT VideoGen account is not automatically callable from a GitHub workflow.
-- The same adult male host character is retained across scenes. Visual continuity is conditioned shot-to-shot, but generation can still introduce facial or stylistic drift.
+- LTX-2.5 public ZeroGPU has a daily fair-use quota. The workflow now includes an Agnes Video 2.5 Flash fallback when that quota is exhausted; the fallback has a successful 4.48-second 720×1280 H.264/AAC probe, but the complete six-scene hybrid fallback has not yet passed end-to-end validation.
+- Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. The workflow waits and retries but does not bypass quotas.
+- VideoGen produced a 24-second vertical reference export, but its account page says production API access requires a paid plan. It is not a required backend, and no upgrade is assumed.
+- The same adult male host character is retained across scenes. LTX conditions each shot on the previous final frame. The Agnes fallback uses keyframe conditioning through Cloudinary when its credentials are available; generation can still introduce facial or stylistic drift.
 - Metadata validation and sampled-frame capture are automated. Human visual review is still required before calling an output publish-ready.
 - YouTube upload and scheduling are not connected yet.
 
