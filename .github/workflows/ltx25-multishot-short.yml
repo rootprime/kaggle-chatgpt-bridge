@@ -234,7 +234,7 @@ jobs:
                   first_frame_url=upload.json().get("secure_url")
                   if not first_frame_url: raise RuntimeError("Cloudinary upload returned no secure_url.")
                   payload={"model":model,"prompt":prompt+" Continue naturally from the supplied exact first frame; preserve the protagonist's identity and wardrobe.",
-                    "mode":"keyframe","first_frame":first_frame_url,"seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
+                    "mode":"keyframe","first_frame":first_frame_url,"seconds":"4","size":"720P","seed":20271127+idx}
                   print(f"Agnes fallback shot {idx}: using previous shot's final frame as a keyframe.",flush=True)
               else:
                   payload={"model":model,"prompt":prompt,"mode":"text","seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
