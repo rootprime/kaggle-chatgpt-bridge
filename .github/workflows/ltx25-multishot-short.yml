@@ -93,14 +93,14 @@ jobs:
                       report=json.load(open(report_path,encoding="utf-8"))
                       event=os.environ.get("GITHUB_EVENT_NAME","")
                       if report.get("status")=="GENERATED_METADATA_VALIDATED":
-                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
+                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
                           print("This topic already has a completed MP4; scheduled retry will not regenerate it.")
                       elif report.get("status")=="WAITING_FOR_QUOTA":
                           from datetime import datetime, timezone
                           retry_after=report.get("retry_after_utc")
                           cooldown_active=bool(retry_after and datetime.now(timezone.utc)<datetime.fromisoformat(retry_after))
                           if event=="schedule" and cooldown_active:
-                              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
+                              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\n")
                               print("Provider quota cooldown is active; scheduled retry skipped until "+retry_after)
                           else:
                               os.remove(report_path)
