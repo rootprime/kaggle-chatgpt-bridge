@@ -7,7 +7,7 @@ on:
   issues:
     types: [opened]
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '10 15 * * *'  # daily retry; anonymous ZeroGPU quota is daily
   workflow_dispatch:
     inputs:
       topic:
@@ -98,6 +98,7 @@ jobs:
           import requests, base64, numpy as np
           from PIL import Image
           from gradio_client import Client, handle_file
+          from gradio_client.exceptions import AppError
           import edge_tts
 
           topic=next((x.strip() for x in os.environ["TOPIC"].splitlines() if x.strip()),"Earn using AI agents in 2027")[:400]
@@ -171,8 +172,18 @@ jobs:
                 "fluid body mechanics, cinematic camera movement, volumetric light, detailed anime film animation. "
                 "No text, no captions, no readable letters, no logos, no watermarks, no face morphing, no extra fingers.")
               print(f"Submitting anonymous shot {idx}/6: {beat}",flush=True)
-              job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
-              result=job.result()
+              try:
+                  job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
+                  result=job.result()
+              except AppError as exc:
+                  message=str(exc)
+                  if "ZeroGPU" in message or "runs limit" in message or "quota" in message.lower():
+                      state={"status":"WAITING_FOR_PUBLIC_ZERO_GPU_DAILY_QUOTA","blocked_at_shot":idx,
+                        "completed_shots":completed,"reason":message,"next_retry":"next scheduled daily run"}
+                      (out/"quota_wait.json").write_text(json.dumps(state,indent=2))
+                      print(json.dumps(state,indent=2),flush=True)
+                      raise SystemExit(0)
+                  raise
               print("Raw LTX result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
               if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
