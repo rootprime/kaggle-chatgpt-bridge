@@ -7,7 +7,7 @@ on:
   issues:
     types: [opened]
   schedule:
-    - cron: '10 15 * * *'
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -44,7 +44,8 @@ jobs:
         run: |
           mkdir -p output
           python - <<'PY'
-          import os, requests, zipfile, io
+          import os, requests, zipfile, io, subprocess
+          from pathlib import Path
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
           headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
           base=f"https://api.github.com/repos/{repo}"
