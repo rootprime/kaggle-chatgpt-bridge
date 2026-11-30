@@ -33,4 +33,4 @@ Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → 
 
 ## Production artifacts
 
-The workflow uploads the MP4, source shots, character reference, narration, script plan, voice track, score, topic identity, production report, and sampled frames.
+The workflow uploads the MP4, source shots, character reference, narration, script plan, YouTube title/description/hashtag draft, voice track, score, topic identity, production report, and sampled frames.
