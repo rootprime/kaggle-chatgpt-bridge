@@ -76,7 +76,7 @@ jobs:
                   z.extractall("output")
               requested=checkpoint_topic
               with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-                  env.write("TOPIC="+checkpoint_topic.replace("\\n"," ").strip()+"\n")
+                  env.write("TOPIC="+checkpoint_topic.replace("\n"," ").strip()+"\n")
               print(f"Restored topic-matched checkpoint from run {run['id']} / artifact {art['id']}: {checkpoint_topic}")
               restored=True
               report_path="output/production_report.json"
