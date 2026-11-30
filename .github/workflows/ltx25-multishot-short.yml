@@ -95,14 +95,18 @@ jobs:
                       if report.get("status")=="GENERATED_METADATA_VALIDATED":
                           with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
                           print("This topic already has a completed MP4; scheduled retry will not regenerate it.")
-                      elif report.get("status")=="WAITING_FOR_QUOTA" and event=="schedule":
-                          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
-                          print("Provider quota cooldown is active; scheduled retry skipped. Use workflow_dispatch for an intentional manual retry.")
                       elif report.get("status")=="WAITING_FOR_QUOTA":
-                          os.remove(report_path)
-                          wait_path="output/quota_wait.json"
-                          if os.path.exists(wait_path): os.remove(wait_path)
-                          print("Manual retry requested: retaining completed shot checkpoints and clearing the previous wait marker.")
+                          from datetime import datetime, timezone
+                          retry_after=report.get("retry_after_utc")
+                          cooldown_active=bool(retry_after and datetime.now(timezone.utc)<datetime.fromisoformat(retry_after))
+                          if event=="schedule" and cooldown_active:
+                              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
+                              print("Provider quota cooldown is active; scheduled retry skipped until "+retry_after)
+                          else:
+                              os.remove(report_path)
+                              wait_path="output/quota_wait.json"
+                              if os.path.exists(wait_path): os.remove(wait_path)
+                              print("Retry window reached or manually requested: retaining completed shot checkpoints and clearing the previous wait marker.")
                   except Exception as exc: print("Could not read prior report:",exc)
               break
           if not restored and os.environ.get("GITHUB_EVENT_NAME")=="schedule":
