@@ -9,8 +9,9 @@ This repository contains a checkpointed production pipeline for vertical anime-s
 3. Submit the issue. The issue title is the authoritative topic input.
 4. GitHub Actions generates a topic-specific script and six-scene storyboard with Cloudflare Workers AI.
 5. LTX-2.5 is attempted first. If its public ZeroGPU quota is exhausted, the workflow switches the remaining scenes to Agnes Video 2.5 Flash. When Cloudinary credentials are available, each Agnes scene is conditioned on the previous scene's final frame.
-6. Completed shots are checkpointed. LTX quota waits and Agnes queue congestion are handled without bypassing provider limits.
-7. Download the `ltx25-multishot-short` artifact from the successful workflow run. Inspect the frames and MP4 before publishing.
+6. Completed shots are checkpointed. If LTX quota is exhausted and Agnes is also unavailable, the run records `WAITING_FOR_QUOTA`, preserves checkpoints, and fails visibly instead of reporting a false success.
+7. Scheduled retries respect a six-hour cooldown after provider congestion. A deliberate **Run workflow** dispatch clears the wait marker and resumes from saved shots.
+8. Download the `ltx25-multishot-short` artifact from the run. A green run alone is not proof of a finished video: verify that `final_short.mp4` and a `GENERATED_METADATA_VALIDATED` report exist.
 
 Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → Run workflow** and enter a topic in the `topic` field.
 
@@ -27,7 +28,7 @@ Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → 
 
 - Scriptwriting uses Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. It generates a hook, narration, title/description/hashtags and six scene directions. It does not independently research or fact-check claims yet.
 - LTX-2.5 public ZeroGPU has a daily fair-use quota. The workflow now includes an Agnes Video 2.5 Flash fallback when that quota is exhausted; the fallback has a successful 4.48-second 720×1280 H.264/AAC probe, but the complete six-scene hybrid fallback has not yet passed end-to-end validation.
-- Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. The workflow waits and retries but does not bypass quotas.
+- Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. Queue retries are bounded; congestion is recorded as `WAITING_FOR_QUOTA`, never as successful production. A six-hour scheduled cooldown avoids repeatedly burning runners.
 - VideoGen produced a 24-second vertical reference export, but its account page says production API access requires a paid plan. It is not a required backend, and no upgrade is assumed.
 - The same adult male host character is retained across scenes. LTX conditions each shot on the previous final frame. The Agnes fallback uses keyframe conditioning through Cloudinary when its credentials are available; generation can still introduce facial or stylistic drift.
 - Metadata validation and sampled-frame capture are automated. Human visual review is still required before calling an output publish-ready.
