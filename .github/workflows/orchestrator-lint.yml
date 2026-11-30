@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/orchestrator-lint.yml'
+      - '.github/workflows/ltx25-multishot-short.yml'
   workflow_dispatch:
 
 permissions:
