@@ -6,6 +6,8 @@ on:
       - '.github/workflows/ltx25-multishot-short.yml'
   issues:
     types: [opened]
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '10 15 * * *'
   workflow_dispatch:
@@ -22,7 +24,7 @@ permissions:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]')) || (github.event_name == 'issue_comment' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
