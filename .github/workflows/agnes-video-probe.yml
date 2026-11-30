@@ -12,7 +12,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 155
     env:
       AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
     steps:
@@ -52,12 +52,35 @@ jobs:
             "seed":20271127,
             "n":1
           }
-          r=requests.post(base+"/v1/videos",headers=headers,json=payload,timeout=90)
-          print("Create task HTTP:",r.status_code)
-          if not r.ok:
-              print("Sanitized create response:",r.text[:2000])
-              raise SystemExit("Agnes video task creation failed.")
-          task=r.json()
+          # Agnes free video queue may return 503 video_queue_full without creating a task.
+          # Respect the free-plan 1 request/minute limit and retry the same job for up to 2 hours.
+          deadline=time.time()+2*60*60
+          task=None
+          attempt=0
+          while time.time()<deadline:
+              attempt+=1
+              r=requests.post(base+"/v1/videos",headers=headers,json=payload,timeout=90)
+              print("Create attempt",attempt,"HTTP:",r.status_code,flush=True)
+              if r.ok:
+                  task=r.json()
+                  break
+              try: err=r.json()
+              except Exception: err={"message":r.text[:1000]}
+              code=str(err.get("code",""))
+              msg=str(err.get("message",""))
+              if r.status_code==503 and "video_queue_full" in (code+" "+msg):
+                  print("Agnes shared queue full; no task was created. Retrying after 65 seconds.",flush=True)
+                  time.sleep(65)
+                  continue
+              if r.status_code==429:
+                  print("Agnes free-plan rate limit; retrying after 65 seconds.",flush=True)
+                  time.sleep(65)
+                  continue
+              print("Sanitized create response:",json.dumps(err)[:1600])
+              raise SystemExit("Agnes video task creation failed with a non-retryable response.")
+          if task is None:
+              raise SystemExit("Agnes shared video queue stayed full for 2 hours; no task was created.")
+
           vid=task.get("video_id") or task.get("id")
           if not vid:
               print("Create response keys:",list(task.keys()))
