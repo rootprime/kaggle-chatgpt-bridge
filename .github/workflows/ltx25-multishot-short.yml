@@ -3,6 +3,8 @@ name: LTX-2.5 multi-shot anime Short production
 on:
   issues:
     types: [opened]
+  schedule:
+    - cron: '10 15 * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -22,6 +24,9 @@ jobs:
     timeout-minutes: 45
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      CURRENT_RUN_ID: ${{ github.run_id }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'Earn using AI agents in 2027' }}
@@ -33,19 +38,38 @@ jobs:
           sudo apt-get install -y ffmpeg
           python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy edge-tts
 
-      - name: Restore completed shot checkpoint
-        uses: actions/download-artifact@v4
-        with:
-          name: ltx25-multishot-short
-          run-id: 46364894245
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: output
+      - name: Restore latest completed checkpoint
+        run: |
+          mkdir -p output
+          python - <<'PY'
+          import os, requests, zipfile, io
+          repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
+          headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          base=f"https://api.github.com/repos/{repo}"
+          runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=30",headers=headers,timeout=30)
+          runs.raise_for_status()
+          restored=False
+          for run in runs.json().get("workflow_runs",[]):
+              if str(run["id"])==current or run.get("status")!="completed": continue
+              arts=requests.get(f"{base}/actions/runs/{run['id']}/artifacts?per_page=100",headers=headers,timeout=30)
+              arts.raise_for_status()
+              art=next((a for a in arts.json().get("artifacts",[]) if a["name"]=="ltx25-multishot-short" and not a["expired"]),None)
+              if not art: continue
+              blob=requests.get(art["archive_download_url"],headers=headers,timeout=120)
+              blob.raise_for_status()
+              with zipfile.ZipFile(io.BytesIO(blob.content)) as z:
+                  z.extractall("output")
+              print(f"Restored checkpoint from run {run['id']} / artifact {art['id']}")
+              restored=True
+              break
+          if not restored: print("No prior checkpoint artifact found; starting fresh.")
+          PY
       - name: Generate five chained LTX-2.5 shots with quota guards
         run: |
           set -euo pipefail
           mkdir -p output/shots
           python - <<'PY'
-          import os, json, time, shutil, subprocess, asyncio, wave
+          import os, json, time, shutil, subprocess, asyncio, wave, sys
           from pathlib import Path
           import requests, base64, numpy as np
           from PIL import Image
@@ -106,6 +130,7 @@ jobs:
           previous=ref_path
           generation_records=[]
           start=time.time()
+          new_generated=0
           completed=[]
           for i in range(1,len(scenes)+1):
               mp4=shots/f"shot_{i}.mp4"
@@ -165,6 +190,10 @@ jobs:
               generation_records.append({"shot":idx,"beat":beat,"duration_seconds":float(probe["format"]["duration"]),
                 "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"continuity_input":str(previous)})
               print(f"Shot {idx} generated and chained.",flush=True)
+              new_generated += 1
+              if new_generated >= 1 and idx < len(scenes):
+                  print(f"Checkpoint saved after shot {idx}. Remaining shots will continue in the next scheduled run.",flush=True)
+                  raise SystemExit(0)
 
           # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
           concat=out/"shots_concat.txt"
