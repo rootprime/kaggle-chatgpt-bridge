@@ -1,6 +1,9 @@
 name: LTX-2.5 multi-shot anime Short production
 
 on:
+  push:
+    paths:
+      - '.github/workflows/ltx25-multishot-short.yml'
   issues:
     types: [opened]
   schedule:
@@ -22,7 +25,7 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'RUN_LTX25:')) || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -36,7 +39,7 @@ jobs:
       CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || '' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || github.event.head_commit.message || '' }}
 
     steps:
       - name: Install production dependencies
@@ -56,6 +59,7 @@ jobs:
               value=(value or "").strip()
               prefix="[LTX25 MULTISHOT]"
               if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
+              if value.startswith("RUN_LTX25:"): value=value[len("RUN_LTX25:"):].strip()
               value=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)).*$",value,flags=re.I,maxsplit=1)[0]
               return " ".join(value.split())[:400]
           requested=normalize_topic(os.environ.get("TOPIC",""))
@@ -131,7 +135,7 @@ jobs:
 
           import re
           raw_topic=os.environ.get("TOPIC","").strip()
-          topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").strip().lstrip(":").strip()
+          topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").removeprefix("RUN_LTX25:").strip().lstrip(":").strip()
           topic=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)).*$",topic,flags=re.I,maxsplit=1)[0]
           topic=" ".join(topic.split())[:400]
           if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
