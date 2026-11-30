@@ -118,49 +118,55 @@ jobs:
             "subtle short stubble, focused intelligent eyes, charcoal tailored jacket, black crew-neck. Preserve exact identity, "
             "age, facial structure, hairstyle and wardrobe across every shot. Premium Japanese anime feature-film realism, "
             "mature proportions, cinematic navy and restrained amber lighting.")
-          # Generate a topic-specific six-shot script and visual plan using Cloudflare Workers AI.
-          plan_prompt = (
-            "Create a compelling 24-second vertical anime technology explainer for YouTube Shorts. "
-            "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
-            "narration must be 55-75 words, conversational, factual where possible, no unsupported precise claims, "
-            "strong first-second hook, clear explanation, practical payoff and memorable closing. "
-            "scenes must be an array of exactly 6 objects, each with beat and visual strings. "
-            "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
-            "Keep the same adult male host in charcoal jacket and black crew-neck in every scene, but make the environments, "
-            "props, visual metaphors and action specifically about the supplied topic. Do not default to AI agent networks "
-            "unless the topic is actually about AI agents. No on-screen text, no logos, no watermarks. "
-            "Topic: " + topic
-          )
-          model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-          ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
-          ai_response=requests.post(ai_url,
-            headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
-            json={"model":model_id,"messages":[
-              {"role":"system","content":"You are a precise short-form video writer and visual storyboard director. Follow the requested JSON schema exactly."},
-              {"role":"user","content":plan_prompt}
-            ],"temperature":0.65,"max_tokens":1800},timeout=180)
-          if not ai_response.ok:
-              raise RuntimeError(f"Cloudflare script generation failed HTTP {ai_response.status_code}: {ai_response.text[:1200]}")
-          ai_content=ai_response.json()["choices"][0]["message"]["content"].strip()
-          if ai_content.startswith("```"):
-              ai_content=ai_content.split("\n",1)[1].rsplit("```",1)[0].strip()
-          try:
-              script_plan=json.loads(ai_content)
-          except json.JSONDecodeError:
-              left=ai_content.find("{"); right=ai_content.rfind("}")
-              if left<0 or right<=left: raise RuntimeError("Script model did not return a JSON object.")
-              script_plan=json.loads(ai_content[left:right+1])
-          if not isinstance(script_plan.get("scenes"),list) or len(script_plan["scenes"])!=6:
-              raise RuntimeError("Script plan must contain exactly six scenes.")
-          if not isinstance(script_plan.get("narration"),str) or not (35<=len(script_plan["narration"].split())<=100):
-              raise RuntimeError("Script plan narration is missing or outside the 35-100 word safety range.")
-          for scene in script_plan["scenes"]:
-              if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
-          (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
+          script_path=Path("output")/"script_plan.json"
+          if script_path.exists():
+              script_plan=json.loads(script_path.read_text(encoding="utf-8"))
+              print("Reusing the topic-matched saved script plan; no regeneration.")
+          else:
+            # Generate a topic-specific six-shot script and visual plan using Cloudflare Workers AI.
+            plan_prompt = (
+              "Create a compelling 24-second vertical anime technology explainer for YouTube Shorts. "
+              "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
+              "narration must be 55-75 words, conversational, factual where possible, no unsupported precise claims, "
+              "strong first-second hook, clear explanation, practical payoff and memorable closing. "
+              "scenes must be an array of exactly 6 objects, each with beat and visual strings. "
+              "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
+              "Keep the same adult male host in charcoal jacket and black crew-neck in every scene, but make the environments, "
+              "props, visual metaphors and action specifically about the supplied topic. Do not default to AI agent networks "
+              "unless the topic is actually about AI agents. No on-screen text, no logos, no watermarks. "
+              "Topic: " + topic
+            )
+            model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+            ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
+            ai_response=requests.post(ai_url,
+              headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
+              json={"model":model_id,"messages":[
+                {"role":"system","content":"You are a precise short-form video writer and visual storyboard director. Follow the requested JSON schema exactly."},
+                {"role":"user","content":plan_prompt}
+              ],"temperature":0.65,"max_tokens":1800},timeout=180)
+            if not ai_response.ok:
+                raise RuntimeError(f"Cloudflare script generation failed HTTP {ai_response.status_code}: {ai_response.text[:1200]}")
+            ai_content=ai_response.json()["choices"][0]["message"]["content"].strip()
+            if ai_content.startswith("```"):
+                ai_content=ai_content.split("\n",1)[1].rsplit("```",1)[0].strip()
+            try:
+                script_plan=json.loads(ai_content)
+            except json.JSONDecodeError:
+                left=ai_content.find("{"); right=ai_content.rfind("}")
+                if left<0 or right<=left: raise RuntimeError("Script model did not return a JSON object.")
+                script_plan=json.loads(ai_content[left:right+1])
+            if not isinstance(script_plan.get("scenes"),list) or len(script_plan["scenes"])!=6:
+                raise RuntimeError("Script plan must contain exactly six scenes.")
+            if not isinstance(script_plan.get("narration"),str) or not (35<=len(script_plan["narration"].split())<=100):
+                raise RuntimeError("Script plan narration is missing or outside the 35-100 word safety range.")
+            for scene in script_plan["scenes"]:
+                if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
+            (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
+            scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
+            narration=script_plan["narration"]
+  
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
           narration=script_plan["narration"]
-          print("Generated topic-specific script plan with Cloudflare Workers AI model",model_id)
-
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
           ref_path=out/"character_reference.png"
