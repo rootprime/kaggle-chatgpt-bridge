@@ -64,7 +64,7 @@ jobs:
               break
           if not restored: print("No prior checkpoint artifact found; starting fresh.")
           PY
-      - name: Generate five chained LTX-2.5 shots with quota guards
+      - name: Generate six chained 4-second LTX-2.5 shots with quota guards
         run: |
           set -euo pipefail
           mkdir -p output/shots
@@ -101,7 +101,8 @@ jobs:
             ("DISCOVERY","Medium shot. The founder pivots toward a dark glass wall as the first luminous autonomous-agent node awakens; subtle shoulder and hand movement."),
             ("ORCHESTRATION","Dynamic medium-wide shot. He raises his right hand; multiple streams of light connect research, analysis, planning and execution agents into one coordinated network."),
             ("EXECUTION","Tracking shot. The founder walks through the operations studio while agent stations activate in sequence; screens show abstract light patterns only, no readable text."),
-            ("PAYOFF","Hero shot. The network converges into a brilliant but controlled central intelligence; the founder lowers his hand and watches the now-coordinated system with quiet confidence.")
+            ("PAYOFF","Hero shot. The network converges into a brilliant but controlled central intelligence; the founder lowers his hand and watches the now-coordinated system with quiet confidence."),
+  ("FUTURE","Final cinematic wide shot. The founder stands before a vast living network of autonomous agents working in harmony; camera slowly pushes in as he turns toward the horizon, confident and purposeful.")
           ]
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
@@ -162,7 +163,7 @@ jobs:
                 "fluid body mechanics, cinematic camera movement, volumetric light, detailed anime film animation. "
                 "No text, no captions, no readable letters, no logos, no watermarks, no face morphing, no extra fingers.")
               print(f"Submitting shot {idx}/5: {beat}",flush=True)
-              job=client.submit(motion,handle_file(str(previous)),768,512,3.0,42+idx,"conv",False,False,False,api_name="/run")
+              job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
               result=job.result()
               print("Raw LTX result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
@@ -209,7 +210,7 @@ jobs:
           asyncio.run(make_voice())
 
           # Soft original synth bed; keep model-generated native audio audible underneath.
-          sr=44100; dur=15.5; t=np.arange(int(sr*dur),dtype=np.float32)/sr
+          sr=44100; dur=25.5; t=np.arange(int(sr*dur),dtype=np.float32)/sr
           music=np.zeros_like(t)
           for k,f in enumerate((55.0,82.41,110.0,164.81)):
               music += (0.018/(k+1))*np.sin(2*np.pi*f*t + 0.15*np.sin(2*np.pi*0.08*t))
@@ -229,8 +230,8 @@ jobs:
           v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
           duration=float(p["format"]["duration"])
           assert v["codec_name"]=="h264" and (v["width"],v["height"])==(720,1280)
-          assert a["codec_name"]=="aac" and 12<=duration<=20, f"Unexpected final duration {duration}"
-          for sec,name in [(1,"frame_01.jpg"),(4,"frame_04.jpg"),(7,"frame_07.jpg"),(10,"frame_10.jpg"),(13,"frame_13.jpg")]:
+          assert a["codec_name"]=="aac" and 21<=duration<=28, f"Unexpected final duration {duration}"
+          for sec,name in [(1,"frame_01.jpg"),(5,"frame_05.jpg"),(9,"frame_09.jpg"),(13,"frame_13.jpg"),(17,"frame_17.jpg"),(21,"frame_21.jpg")]:
               subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
           report={"status":"GENERATED_METADATA_VALIDATED","topic":topic,"model":"Lightricks/LTX-2.5",
