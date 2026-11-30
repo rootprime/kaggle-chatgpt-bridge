@@ -1,0 +1,128 @@
+name: Assemble hybrid anime Short (LTX + VideoGen)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/assemble-hybrid-short.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      LTX_ARTIFACT_ID: "15361567912"
+      VIDEOGEN_CLIP_URL: "https://storage-download.videogen.io/r2dl/836cfb57-615e-4d3a-a6a6-b03717d45227/primary-source?exp=1796635099&sig=d2934335e1dfb0c033eafbeae6a558fb23f350a8b828771b778cd94d69f68401&name=The%20Network%20Comes%20Alive.mp4"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg and narration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade requests numpy edge-tts
+
+      - name: Retrieve five-shot checkpoint and alternative final scene
+        run: |
+          set -euo pipefail
+          mkdir -p work/checkpoint work/normalized output
+          python - <<'PY'
+          import os,requests,zipfile,io
+          repo=os.environ["REPO"]; aid=os.environ["LTX_ARTIFACT_ID"]; token=os.environ["GH_TOKEN"]
+          h={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          u=f"https://api.github.com/repos/{repo}/actions/artifacts/{aid}/zip"
+          r=requests.get(u,headers=h,timeout=180); r.raise_for_status()
+          with zipfile.ZipFile(io.BytesIO(r.content)) as z: z.extractall("work/checkpoint")
+          print("Restored checkpoint files:",len(zipfile.ZipFile(io.BytesIO(r.content)).namelist()))
+          PY
+          curl --fail --location --retry 3 --retry-delay 5 "$VIDEOGEN_CLIP_URL" -o work/shot6_videogen.mp4
+          test "$(stat -c%s work/shot6_videogen.mp4)" -gt 50000
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height -of json work/shot6_videogen.mp4 | tee output/shot6_probe.json
+
+      - name: Normalize six scenes, mix narration and score, validate final MP4
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import subprocess,json,os,asyncio,wave
+          from pathlib import Path
+          import numpy as np, edge_tts
+          root=Path("work"); norm=root/"normalized"; norm.mkdir(exist_ok=True)
+          inputs=[root/"checkpoint"/"shots"/f"shot_{i}.mp4" for i in range(1,6)]+[root/"shot6_videogen.mp4"]
+          for i,p in enumerate(inputs,1):
+              if not p.exists(): raise SystemExit(f"Missing source shot {i}: {p}")
+              probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=codec_type","-of","json",str(p)],text=True))
+              has_audio=any(s["codec_type"]=="audio" for s in probe["streams"])
+              out=norm/f"shot_{i:02d}.mp4"
+              cmd=["ffmpeg","-y","-i",str(p)]
+              if not has_audio:
+                  cmd += ["-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100","-shortest"]
+              cmd += ["-vf","scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,format=yuv420p",
+                "-r","24","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
+                "-c:a","aac","-b:a","160k","-ar","44100","-ac","2","-movflags","+faststart",str(out)]
+              subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              print(f"Normalized shot {i}: {out.stat().st_size} bytes; source_audio={has_audio}")
+          concat=norm/"concat.txt"
+          concat.write_text("".join(f"file '{(norm/f'shot_{i:02d}.mp4').resolve()}'\n" for i in range(1,7)))
+          assembly=Path("output/visual_assembly.mp4")
+          subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-movflags","+faststart",str(assembly)],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          narration=("In 2027, the biggest opportunity won't be working harder. It will be building AI agents that work while you sleep. "
+            "One agent finds customers, another builds solutions, a third delivers the service. You sell the outcome, not the hours you spend. "
+            "Start with one problem, automate one solution, then scale what works. The question isn't whether AI will change business, "
+            "it's whether you'll build with it.")
+          Path("output/narration.txt").write_text(narration)
+          async def voice():
+              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-3%",volume="+0%").save("output/voice.mp3")
+          asyncio.run(voice())
+          sr=44100; dur=28.0; t=np.arange(int(sr*dur),dtype=np.float32)/sr
+          music=np.zeros_like(t)
+          for k,f in enumerate((55.0,82.41,110.0,164.81)):
+              music+=(0.018/(k+1))*np.sin(2*np.pi*f*t+0.15*np.sin(2*np.pi*0.08*t))
+          env=np.minimum(1,t/1.5)*np.minimum(1,np.maximum(0,dur-t)/1.8); music*=env
+          with wave.open("output/original_score.wav","wb") as wf:
+              wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+              wf.writeframes((np.clip(music,-0.2,0.2)*32767).astype(np.int16).tobytes())
+          final="output/final_short.mp4"
+          subprocess.run(["ffmpeg","-y","-i",str(assembly),"-i","output/voice.mp3","-i","output/original_score.wav",
+            "-filter_complex","[0:a]volume=0.28,aresample=44100[model];[1:a]volume=1.15,aresample=44100[voice];[2:a]volume=0.18,aresample=44100[score];[model][voice][score]amix=inputs=3:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+            "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",final],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate","-of","json",final],text=True))
+          v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
+          duration=float(p["format"]["duration"])
+          assert v["codec_name"]=="h264" and (v["width"],v["height"])==(720,1280),v
+          assert a["codec_name"]=="aac" and 21<=duration<=28,(a,duration)
+          for sec in (1,5,9,13,17,21,24):
+              subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",final,"-frames:v","1",f"output/frame_{sec:02d}.jpg"],
+                check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={"status":"HYBRID_MP4_METADATA_VALIDATED","topic":"Earn using AI agents in 2027",
+            "shots":6,"sources":["LTX-2.5"]*5+["VideoGen"],"duration_seconds":duration,
+            "resolution":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
+            "size_bytes":int(p["format"]["size"]),"audio":"five LTX native audio beds + VideoGen audio + English narration + original synthesized score",
+            "continuity_note":"Shots 1-5 retain LTX final-frame chaining. Shot 6 is a separately generated VideoGen scene; exact frame-to-frame identity continuity is not guaranteed.",
+            "visual_review":"required before calling publish-ready"}
+          Path("output/production_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Upload assembled Short and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: hybrid-anime-short
+          path: |
+            output/final_short.mp4
+            output/visual_assembly.mp4
+            output/narration.txt
+            output/voice.mp3
+            output/original_score.wav
+            output/production_report.json
+            output/shot6_probe.json
+            output/frame_*.jpg
+          retention-days: 14
+          compression-level: 0
