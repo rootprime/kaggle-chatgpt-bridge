@@ -25,13 +25,13 @@ jobs:
           raw=workflow_path.read_text(encoding="utf-8")
           data=yaml.safe_load(raw)
           assert isinstance(data,dict) and isinstance(data.get("jobs"),dict), "Workflow YAML structure invalid"
-          starts=[i for i,line in enumerate(raw.splitlines()) if re.match(r"^\\s*python\\s+-\\s+<<'PY'\\s*$",line)]
+          starts=[i for i,line in enumerate(raw.splitlines()) if re.match(r"^\s*python\s+-\s+<<'PY'\s*$",line)]
           lines=raw.splitlines()
           checked=0
           for start_line in starts:
-            end_line=next((i for i in range(start_line+1,len(lines)) if re.match(r"^\\s*PY\\s*$",lines[i])),None)
+            end_line=next((i for i in range(start_line+1,len(lines)) if re.match(r"^\s*PY\s*$",lines[i])),None)
             assert end_line is not None, f"Unclosed Python heredoc at line {start_line+1}"
-            source="\\n".join(lines[start_line+1:end_line])
+            source="\n".join(lines[start_line+1:end_line])
             compile(textwrap.dedent(source),f"{workflow_path}:line {start_line+1}","exec")
             checked+=1
           assert checked>=2, f"Expected to compile both embedded Python scripts; found {checked}"
