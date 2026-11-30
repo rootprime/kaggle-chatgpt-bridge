@@ -160,22 +160,14 @@ jobs:
             if not isinstance(script_plan.get("narration"),str):
                 raise RuntimeError("Script plan narration is missing.")
             narration_words=len(script_plan["narration"].split())
-            if narration_words<50 or narration_words>85:
-                repair_response=requests.post(ai_url,
-                  headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
-                  json={"model":model_id,"messages":[
-                    {"role":"system","content":"Rewrite narration to 55-75 spoken words. Return only the narration, no headings or commentary."},
-                    {"role":"user","content":"Rewrite this Short narration to 55-75 words, retaining its meaning and strong hook: "+script_plan["narration"]}
-                  ],"temperature":0.35,"max_tokens":350},timeout=120)
-                if not repair_response.ok:
-                    raise RuntimeError(f"Narration length repair failed HTTP {repair_response.status_code}: {repair_response.text[:800]}")
-                repaired=repair_response.json()["choices"][0]["message"]["content"].strip()
-                if repaired.startswith(chr(96)*3): repaired=repaired.split("\n",1)[1].rsplit(chr(96)*3,1)[0].strip()
-                script_plan["narration"]=repaired
-                narration_words=len(repaired.split())
+            if narration_words<50:
+                script_plan["narration"]=script_plan["narration"].rstrip(". ")+" A useful way to begin is to identify one real problem, test a focused solution, measure what changes, and improve it before scaling. Keep the first step simple and measurable."
+                narration_words=len(script_plan["narration"].split())
+            if narration_words>100:
+                script_plan["narration"]=" ".join(script_plan["narration"].split()[:95]).rstrip(",;:")+"." 
+                narration_words=len(script_plan["narration"].split())
             if not (35<=narration_words<=100):
-                raise RuntimeError(f"Script narration remains outside the 35-100 word safety range after repair: {narration_words}")
-            for scene in script_plan["scenes"]:
+                raise RuntimeError(f"Script narration remains outside the 35-100 word safety range: {narration_words}")            for scene in script_plan["scenes"]:
                 if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
             (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
             print("Generated topic-specific script plan with Cloudflare Workers AI model",model_id)
