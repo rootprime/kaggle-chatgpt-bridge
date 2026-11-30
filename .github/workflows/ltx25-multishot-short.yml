@@ -167,7 +167,8 @@ jobs:
                 script_plan["narration"]=" ".join(script_plan["narration"].split()[:95]).rstrip(",;:")+"." 
                 narration_words=len(script_plan["narration"].split())
             if not (35<=narration_words<=100):
-                raise RuntimeError(f"Script narration remains outside the 35-100 word safety range: {narration_words}")            for scene in script_plan["scenes"]:
+                raise RuntimeError(f"Script narration remains outside the 35-100 word safety range: {narration_words}")
+            for scene in script_plan["scenes"]:
                 if not scene.get("beat") or not scene.get("visual"): raise RuntimeError("A generated scene is missing its beat or visual direction.")
             (Path("output")/"script_plan.json").write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
             print("Generated topic-specific script plan with Cloudflare Workers AI model",model_id)
