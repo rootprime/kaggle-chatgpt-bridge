@@ -1,0 +1,67 @@
+name: Validate Workers AI script planner
+
+on:
+  push:
+    paths:
+      - '.github/workflows/script-plan-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-script-planner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate and validate a sample six-scene script plan
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, requests
+          topic = "Earn using AI agents in 2027"
+          model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+          url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
+          prompt = (
+            "Return only valid JSON with keys title, description, hashtags, narration, scenes. "
+            "Narration 55-75 words. Exactly six scene objects with beat and visual strings. "
+            "Create a cinematic vertical anime technology Short about: " + topic +
+            ". Keep one adult male host in charcoal jacket consistent; make each scene topic-specific."
+          )
+          response = requests.post(url,
+            headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
+            json={"model":model,"messages":[
+              {"role":"system","content":"You are a concise video scriptwriter. Return strict JSON only."},
+              {"role":"user","content":prompt}
+            ],"temperature":0.5,"max_tokens":1800},timeout=180)
+          response.raise_for_status()
+          raw=response.json()["choices"][0]["message"]["content"].strip()
+          fence=chr(96)*3
+          if raw.startswith(fence): raw=raw.split("\n",1)[1].rsplit(fence,1)[0].strip()
+          try: plan=json.loads(raw)
+          except json.JSONDecodeError:
+            left=raw.find("{"); right=raw.rfind("}")
+            if left<0 or right<=left: raise RuntimeError("Model did not return JSON: "+raw[:1000])
+            plan=json.loads(raw[left:right+1])
+          assert isinstance(plan.get("scenes"),list) and len(plan["scenes"])==6, "Expected exactly six scenes"
+          assert isinstance(plan.get("narration"),str) and 35<=len(plan["narration"].split())<=100, "Narration length invalid"
+          for scene in plan["scenes"]:
+            assert scene.get("beat") and scene.get("visual"), "Scene is missing beat or visual"
+          os.makedirs("probe-output",exist_ok=True)
+          with open("probe-output/script_plan.json","w",encoding="utf-8") as f: json.dump(plan,f,indent=2,ensure_ascii=False)
+          with open("probe-output/probe_report.json","w",encoding="utf-8") as f:
+            json.dump({"status":"PASS","model":model,"topic":topic,"scene_count":len(plan["scenes"]),"narration_words":len(plan["narration"].split())},f,indent=2)
+          print(json.dumps({"status":"PASS","model":model,"scene_count":6,"narration_words":len(plan["narration"].split())},indent=2))
+          PY
+      - name: Upload script planner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workers-ai-script-plan-probe
+          path: probe-output/
+          if-no-files-found: ignore
+          retention-days: 7
