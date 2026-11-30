@@ -1,0 +1,45 @@
+name: Verify VideoGen API connection
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/videogen-api-connection-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify VideoGen API key without generating media
+        env:
+          VIDEOGEN_API_KEY: ${{ secrets.VIDEOGEN_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.request, urllib.error
+          key = os.environ.get("VIDEOGEN_API_KEY", "")
+          if not key:
+              print("FAIL: VIDEOGEN_API_KEY secret is missing or empty.")
+              sys.exit(1)
+          req = urllib.request.Request(
+              "https://api.videogen.io/v1/me",
+              headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=25) as response:
+                  payload = json.loads(response.read().decode("utf-8"))
+                  print("PASS: VideoGen API authenticated successfully.")
+                  print("API key nickname:", payload.get("apiKeyNickname", "not returned"))
+                  print("Team identifier present:", bool(payload.get("teamId")))
+          except urllib.error.HTTPError as exc:
+              body = exc.read().decode("utf-8", "replace")[:500]
+              print("FAIL: VideoGen API returned HTTP", exc.code)
+              print("Response:", body)
+              sys.exit(1)
+          except Exception as exc:
+              print("FAIL:", type(exc).__name__, str(exc)[:300])
+              sys.exit(1)
+          PY
