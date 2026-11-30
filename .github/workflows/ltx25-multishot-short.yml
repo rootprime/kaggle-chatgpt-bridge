@@ -56,7 +56,7 @@ jobs:
               value=(value or "").strip()
               prefix="[LTX25 MULTISHOT]"
               if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
-              value=re.split(r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)).*$",value,flags=re.I,maxsplit=1)[0]
+              value=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)).*$",value,flags=re.I,maxsplit=1)[0]
               return " ".join(value.split())[:400]
           requested=normalize_topic(os.environ.get("TOPIC",""))
           headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
@@ -132,7 +132,7 @@ jobs:
           import re
           raw_topic=os.environ.get("TOPIC","").strip()
           topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").strip().lstrip(":").strip()
-          topic=re.split(r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)).*$",topic,flags=re.I,maxsplit=1)[0]
+          topic=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)).*$",topic,flags=re.I,maxsplit=1)[0]
           topic=" ".join(topic.split())[:400]
           if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
           (Path("output")/"topic.txt").write_text(topic+"\n",encoding="utf-8")
