@@ -7,10 +7,7 @@ on:
   issues:
     types: [opened]
   schedule:
-    - cron: '*/15 * * * *'
-  workflow_run:
-    workflows: ["LTX-2.5 multi-shot anime Short production"]
-    types: [completed]
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       topic:
@@ -23,9 +20,13 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: ltx25-multishot-production
+  cancel-in-progress: false
+
 jobs:
   produce-multishot:
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
