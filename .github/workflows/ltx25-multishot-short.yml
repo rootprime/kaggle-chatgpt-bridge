@@ -112,7 +112,7 @@ jobs:
           topic=raw_topic.removeprefix("[LTX25 MULTISHOT]").strip().lstrip(":").strip()
           if not topic: raise SystemExit("No topic supplied. Use a [LTX25 MULTISHOT] issue title or workflow_dispatch topic input.")
           topic=" ".join(topic.split())[:400]
-          (Path("output")/"topic.txt").write_text(topic+"\\n",encoding="utf-8")
+          (Path("output")/"topic.txt").write_text(topic+"\n",encoding="utf-8")
           account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; cf_token=os.environ["CLOUDFLARE_API_TOKEN"]
           out=Path("output"); shots=out/"shots"
           character=("The same clearly adult 35-year-old male technology founder: angular face, defined jaw, dark swept-back hair, "
