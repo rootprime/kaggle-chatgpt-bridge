@@ -1,0 +1,109 @@
+name: LTX-2.5 anonymous public-pool probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/ltx25-anonymous-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  anonymous-inference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Install runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade gradio_client pillow requests
+
+      - name: Restore existing character reference and continuity frame
+        run: |
+          python - <<'PY'
+          import os,requests,zipfile,io
+          from pathlib import Path
+          repo=os.environ["GITHUB_REPOSITORY"]
+          token=os.environ["GH_TOKEN"]
+          headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          artifact_id=15352801075
+          url=f"https://api.github.com/repos/{repo}/actions/artifacts/{artifact_id}/zip"
+          r=requests.get(url,headers=headers,timeout=120)
+          r.raise_for_status()
+          z=zipfile.ZipFile(io.BytesIO(r.content))
+          names=z.namelist()
+          ref=next((n for n in names if n.endswith("character_reference.png")),None)
+          frame=next((n for n in names if n.endswith("shot_1_last_frame.png")),None)
+          if not ref or not frame:
+              raise RuntimeError(f"Checkpoint archive lacks reference/continuity frame. Files: {names[:30]}")
+          Path("character_reference.png").write_bytes(z.read(ref))
+          Path("shot_1_last_frame.png").write_bytes(z.read(frame))
+          print("Restored original character reference and shot-1 final frame.")
+          PY
+
+      - name: Submit one 4-second inference without any Hugging Face token
+        run: |
+          python - <<'PY'
+          import json, time, shutil, subprocess
+          from pathlib import Path
+          from gradio_client import Client, handle_file
+
+          prompt = (
+            "One continuous cinematic anime feature-film shot, exactly the same clearly adult male technology founder "
+            "from the input frame: angular face, dark swept-back hair, subtle short stubble, focused eyes, charcoal jacket "
+            "and black crew-neck. He steps forward from the glowing autonomous-agent operations network, turns toward camera, "
+            "and raises one hand as interconnected agent nodes illuminate behind him. Natural human movement, visible "
+            "shoulder and hand motion, subtle breathing, stable facial identity, fluid body mechanics, dramatic but restrained "
+            "navy and amber lighting, cinematic camera dolly, premium detailed Japanese anime film realism. "
+            "Topic: earning using AI agents in 2027. No cuts, no readable text, no captions, no logos, no watermarks, "
+            "no face morphing, no extra fingers."
+          )
+
+          # Intentionally omit token=... and do not read HF_TOKEN.
+          client = Client("Lightricks/LTX-2.5", httpx_kwargs={"timeout": 1500})
+          print("Connected to public LTX-2.5 Space without authentication.", flush=True)
+          client.view_api()
+          started=time.time()
+          job=client.submit(prompt, handle_file("shot_1_last_frame.png"), 768, 512, 4.0, 907, "conv", False, False, False, api_name="/run")
+          result=job.result()
+          elapsed=round(time.time()-started,2)
+          print("Anonymous inference result:",repr(result)[:1500],flush=True)
+          video=result[0] if isinstance(result,(tuple,list)) else result
+          if isinstance(video,dict): video=video.get("path") or video.get("url")
+          if not video or not Path(str(video)).exists():
+              raise RuntimeError(f"Public Space returned no local video file: {result!r}")
+          shutil.copyfile(str(video),"anonymous_shot_2_raw.mp4")
+          subprocess.run([
+            "ffmpeg","-y","-i","anonymous_shot_2_raw.mp4","-vf",
+            "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1,format=yuv420p",
+            "-r","24","-c:v","libx264","-preset","veryfast","-crf","20","-c:a","aac","-b:a","160k",
+            "-ar","44100","-ac","2","-movflags","+faststart","anonymous_shot_2.mp4"
+          ],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          probe=json.loads(subprocess.check_output([
+            "ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json","anonymous_shot_2.mp4"
+          ],text=True))
+          report={"authentication":"none","space":"Lightricks/LTX-2.5","requested_seconds":4.0,
+                  "generation_seconds":elapsed,"media_probe":probe,"status":"success"}
+          Path("anonymous_probe_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2),flush=True)
+          PY
+
+      - name: Preserve probe output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx25-anonymous-probe
+          path: |
+            anonymous_shot_2.mp4
+            anonymous_shot_2_raw.mp4
+            anonymous_probe_report.json
+            character_reference.png
+            shot_1_last_frame.png
+          if-no-files-found: warn
+          retention-days: 14
