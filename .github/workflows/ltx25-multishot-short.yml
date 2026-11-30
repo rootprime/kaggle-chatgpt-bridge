@@ -470,6 +470,49 @@ jobs:
             "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(out/"final_short.mp4")],
             check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
 
+          # Build timed captions from the actual narration audio and burn them into the final vertical render.
+          uncaptioned=out/"final_short_uncaptioned.mp4"
+          final_video=out/"final_short.mp4"
+          if not uncaptioned.exists():
+              shutil.move(str(final_video),str(uncaptioned))
+          voice_probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json",str(out/"voice.mp3")],text=True))
+          voice_duration=float(voice_probe["format"]["duration"])
+          words=narration.split()
+          chunks=[]
+          current=[]
+          for word in words:
+              candidate=" ".join(current+[word])
+              if current and (len(current)>=6 or len(candidate)>34 or current[-1].endswith((".", "!", "?", ","))):
+                  chunks.append(current); current=[word]
+              else:
+                  current.append(word)
+          if current: chunks.append(current)
+          weights=[max(1,len(" ".join(chunk))) for chunk in chunks]
+          total_weight=sum(weights)
+          cursor=0.0
+          srt=[]
+          def srt_time(value):
+              millis=int(round(value*1000))
+              hours,millis=divmod(millis,3600000)
+              minutes,millis=divmod(millis,60000)
+              seconds,millis=divmod(millis,1000)
+              return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+          for number,(chunk,weight) in enumerate(zip(chunks,weights),1):
+              start=cursor
+              end=voice_duration if number==len(chunks) else cursor+voice_duration*weight/total_weight
+              caption=" ".join(chunk)
+              if len(caption)>34:
+                  split_at=caption.rfind(" ",0,34)
+                  if split_at>0: caption=caption[:split_at]+"\\n"+caption[split_at+1:]
+              srt.extend([str(number),f"{srt_time(start)} --> {srt_time(end)}",caption,""])
+              cursor=end
+          (out/"subtitles.srt").write_text("\\n".join(srt),encoding="utf-8")
+          subtitle_filter="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=100'"
+          subprocess.run(["ffmpeg","-y","-i",str(uncaptioned),"-vf",subtitle_filter,
+            "-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
+            "-c:a","copy","-movflags","+faststart",str(final_video)],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          print(f"Burned {len(chunks)} timed subtitle cues into final_short.mp4; source timing derived from {voice_duration:.2f}s narration.")
           p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate","-of","json",str(out/"final_short.mp4")],text=True))
           v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
           duration=float(p["format"]["duration"])
