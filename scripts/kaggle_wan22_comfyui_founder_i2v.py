@@ -179,10 +179,18 @@ try:
     outputs=history.get("outputs",{})
     video_meta=None
     for node in outputs.values():
-        if node.get("videos"):
-            video_meta=node["videos"][0]; break
+        # ComfyUI SaveVideo reports MP4 files in the legacy "images" list
+        # with animated=true; some builds expose a dedicated "videos" list.
+        candidates = list(node.get("videos", [])) + list(node.get("images", []))
+        for candidate in candidates:
+            filename = str(candidate.get("filename", "")).lower()
+            if filename.endswith((".mp4", ".webm", ".mov", ".mkv")):
+                video_meta=candidate
+                break
+        if video_meta:
+            break
     if not video_meta:
-        raise RuntimeError("ComfyUI completed without a video output: "+json.dumps(outputs,default=str)[:4000])
+        raise RuntimeError("ComfyUI completed without a recognised video file: "+json.dumps(outputs,default=str)[:4000])
     view_params=urllib.parse.urlencode({"filename":video_meta["filename"],"subfolder":video_meta.get("subfolder",""),"type":video_meta.get("type","output")})
     raw=OUT/"wan22_founder_raw.mp4"
     vr=requests.get(base_url+"/view?"+view_params,timeout=180)
