@@ -67,7 +67,7 @@ try:
         raise RuntimeError(f"Expected a 16GB-class GPU; found {receipt['gpu_vram_gb']} GB.")
     save()
 
-    image_path = OUT / "founder_reference.png"
+    image_path = OUT / "founder_reference.jpg"
     image_path.write_bytes(base64.b64decode(IMAGE_B64))
     from PIL import Image
     im = Image.open(image_path).convert("RGB")
@@ -130,7 +130,7 @@ try:
         raise RuntimeError("ComfyUI API did not start in 6 minutes.")
 
     with open(image_path,"rb") as f:
-        up=requests.post(base_url+"/upload/image",files={"image":("founder_reference.png",f,"image/png")},data={"type":"input","overwrite":"true"},timeout=120)
+        up=requests.post(base_url+"/upload/image",files={"image":("founder_reference.jpg",f,"image/jpeg")},data={"type":"input","overwrite":"true"},timeout=120)
     up.raise_for_status()
     uploaded=up.json()
     image_name=uploaded["name"]
