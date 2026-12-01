@@ -18,11 +18,16 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
-      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-test
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-2
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
 
       - name: Verify credentials and prepare private Kaggle kernel
         shell: bash
@@ -72,12 +77,13 @@ jobs:
           (root/"main.py").write_text(script)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"ChatGPT Bridge Wan22 Founder I2V Test",
+            "title":"chatgpt bridge wan22 founder i2v 2",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
             "is_private":True,
             "enable_gpu":True,
+            "machine_shape":"NvidiaTeslaT4",
             "enable_internet":True,
             "dataset_sources":[],
             "competition_sources":[],
