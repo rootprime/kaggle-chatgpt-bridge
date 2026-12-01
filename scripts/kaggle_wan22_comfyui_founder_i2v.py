@@ -155,7 +155,7 @@ try:
       "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["5",0],"negative":["6",0],"latent_image":["8",0],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
-      "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"mp4","codec":"h264"}}
+      "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"auto","codec":"auto"}}
     }
     submitted=requests.post(base_url+"/prompt",json={"prompt":workflow},timeout=120)
     submitted.raise_for_status()
