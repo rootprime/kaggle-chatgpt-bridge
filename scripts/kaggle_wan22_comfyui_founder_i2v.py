@@ -1,0 +1,211 @@
+import os, sys, json, time, base64, shutil, subprocess, urllib.request, urllib.parse, traceback
+from pathlib import Path
+from datetime import datetime, timezone
+
+OUT = Path("/kaggle/working")
+OUT.mkdir(parents=True, exist_ok=True)
+REPORT = OUT / "wan22_founder_i2v_receipt.json"
+IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
+
+receipt = {
+    "status": "BOOTSTRAP",
+    "started_utc": datetime.now(timezone.utc).isoformat(),
+    "model": "Wan2.2 TI2V 5B FP16 via ComfyUI",
+    "task": "image-to-video",
+    "source": "VideoGen approved founder character_reference.png",
+    "resolution": "480x832",
+    "frames": 33,
+    "steps": 12,
+    "fps": 24,
+    "public_tunnel": False,
+}
+def save():
+    REPORT.write_text(json.dumps(receipt, indent=2))
+def run(cmd, **kw):
+    print("+", " ".join(map(str, cmd[:8])), flush=True)
+    subprocess.run(cmd, check=True, **kw)
+def download(url, dst):
+    dst = Path(dst)
+    if dst.exists() and dst.stat().st_size > 1024*1024:
+        print("Using cached", dst.name, dst.stat().st_size, flush=True)
+        return
+    req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=180) as r, open(dst, "wb") as f:
+        total = int(r.headers.get("Content-Length", "0"))
+        done = 0
+        while True:
+            chunk = r.read(8*1024*1024)
+            if not chunk: break
+            f.write(chunk); done += len(chunk)
+            if total: print(f"{dst.name}: {done/total:.0%}", flush=True)
+    if dst.stat().st_size < 1024*1024:
+        raise RuntimeError(f"Download too small: {dst}")
+def api_json(url, data=None, files=None):
+    import requests
+    if files is not None:
+        r = requests.post(url, files=files, timeout=180)
+    else:
+        r = requests.post(url, json=data, timeout=180) if data is not None else requests.get(url, timeout=30)
+    r.raise_for_status()
+    return r.json()
+
+try:
+    if "__CHARACTER_IMAGE_BASE64__" in IMAGE_B64:
+        raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
+    import torch
+    receipt.update({
+        "python": sys.version,
+        "torch": torch.__version__,
+        "cuda_available": torch.cuda.is_available(),
+    })
+    if not torch.cuda.is_available():
+        raise RuntimeError("Kaggle GPU unavailable.")
+    props = torch.cuda.get_device_properties(0)
+    receipt["gpu_name"] = torch.cuda.get_device_name(0)
+    receipt["gpu_vram_gb"] = round(props.total_memory / 1024**3, 2)
+    if props.total_memory < 14 * 1024**3:
+        raise RuntimeError(f"Expected a 16GB-class GPU; found {receipt['gpu_vram_gb']} GB.")
+    save()
+
+    image_path = OUT / "founder_reference.png"
+    image_path.write_bytes(base64.b64decode(IMAGE_B64))
+    from PIL import Image
+    im = Image.open(image_path).convert("RGB")
+    receipt["reference_image"] = {"width": im.width, "height": im.height, "bytes": image_path.stat().st_size}
+    save()
+
+    run(["apt-get","update","-y"], stdout=subprocess.DEVNULL)
+    run(["apt-get","install","-y","ffmpeg"], stdout=subprocess.DEVNULL)
+    comfy = Path("/kaggle/working/ComfyUI")
+    if not comfy.exists():
+        run(["git","clone","--depth","1","https://github.com/Comfy-Org/ComfyUI.git",str(comfy)])
+    run([sys.executable,"-m","pip","install","-r",str(comfy/"requirements.txt")])
+
+    model_base = Path("/tmp/ComfyUI_Storage/models")
+    model_base.mkdir(parents=True, exist_ok=True)
+    model_link = comfy / "models"
+    if model_link.is_symlink():
+        if model_link.resolve() != model_base.resolve():
+            raise RuntimeError("Unexpected existing ComfyUI models symlink; refusing to overwrite.")
+    elif model_link.exists():
+        if any(model_base.iterdir()):
+            raise RuntimeError("Both source and destination model folders exist; refusing destructive merge.")
+        shutil.move(str(model_link), str(model_base))
+        model_link.symlink_to(model_base, target_is_directory=True)
+    else:
+        model_link.symlink_to(model_base, target_is_directory=True)
+
+    paths = {
+        "diffusion_models": model_base/"diffusion_models",
+        "vae": model_base/"vae",
+        "text_encoders": model_base/"text_encoders",
+        "input": comfy/"input",
+    }
+    for p in paths.values(): p.mkdir(parents=True, exist_ok=True)
+    base = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/"
+    download(base+"diffusion_models/wan2.2_ti2v_5B_fp16.safetensors", paths["diffusion_models"]/"wan2.2_ti2v_5B_fp16.safetensors")
+    download(base+"vae/wan2.2_vae.safetensors", paths["vae"]/"wan2.2_vae.safetensors")
+    download(base+"text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors", paths["text_encoders"]/"umt5_xxl_fp8_e4m3fn_scaled.safetensors")
+    receipt["weights"] = {k: round(v.stat().st_size/1e9,2) for k,v in [
+        ("diffusion",paths["diffusion_models"]/"wan2.2_ti2v_5B_fp16.safetensors"),
+        ("vae",paths["vae"]/"wan2.2_vae.safetensors"),
+        ("text_encoder",paths["text_encoders"]/"umt5_xxl_fp8_e4m3fn_scaled.safetensors")
+    ]}
+    save()
+
+    port = 8188
+    log = open(OUT/"comfyui.log","w")
+    proc = subprocess.Popen([sys.executable,"main.py","--listen","127.0.0.1","--port",str(port),"--lowvram","--cpu-vae"],cwd=str(comfy),stdout=log,stderr=subprocess.STDOUT)
+    import requests
+    base_url=f"http://127.0.0.1:{port}"
+    for _ in range(180):
+        if proc.poll() is not None:
+            raise RuntimeError("ComfyUI exited early: "+(OUT/"comfyui.log").read_text()[-5000:])
+        try:
+            requests.get(base_url+"/system_stats",timeout=3).raise_for_status()
+            break
+        except Exception:
+            time.sleep(2)
+    else:
+        raise RuntimeError("ComfyUI API did not start in 6 minutes.")
+
+    with open(image_path,"rb") as f:
+        up=requests.post(base_url+"/upload/image",files={"image":("founder_reference.png",f,"image/png")},data={"type":"input","overwrite":"true"},timeout=120)
+    up.raise_for_status()
+    uploaded=up.json()
+    image_name=uploaded["name"]
+    prompt = (
+        "Use the exact same adult male founder from the input image. Preserve his face shape, eyes, swept-back dark hair, "
+        "subtle stubble, charcoal jacket, black crew-neck, proportions and premium Japanese anime feature-film rendering. "
+        "He stands in the same warm sophisticated technology library. He makes a restrained natural head turn toward a "
+        "softly glowing holographic AI workflow above a desk, then slightly raises one hand as three fine luminous lines "
+        "connect behind him. Subtle breathing, natural eye movement, believable fingers, gentle cinematic camera push-in. "
+        "One continuous shot, same identity, same outfit, no cuts, no text, no logos."
+    )
+    negative = "face morphing, different person, changed hairstyle, changed clothing, extra people, duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, abrupt cuts, text, subtitles, watermark, logo, low detail, blurry"
+    workflow = {
+      "1":{"class_type":"UNETLoader","inputs":{"unet_name":"wan2.2_ti2v_5B_fp16.safetensors","weight_dtype":"default"}},
+      "2":{"class_type":"CLIPLoader","inputs":{"clip_name":"umt5_xxl_fp8_e4m3fn_scaled.safetensors","type":"wan","device":"default"}},
+      "3":{"class_type":"VAELoader","inputs":{"vae_name":"wan2.2_vae.safetensors"}},
+      "4":{"class_type":"ModelSamplingSD3","inputs":{"model":["1",0],"shift":8}},
+      "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
+      "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
+      "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
+      "8":{"class_type":"Wan22ImageToVideoLatent","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":33,"batch_size":1}},
+      "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["5",0],"negative":["6",0],"latent_image":["8",0],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
+      "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
+      "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
+      "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"mp4","codec":"h264"}}
+    }
+    submitted=requests.post(base_url+"/prompt",json={"prompt":workflow},timeout=120)
+    submitted.raise_for_status()
+    prompt_id=submitted.json()["prompt_id"]
+    receipt.update({"status":"GENERATING","prompt_id":prompt_id,"comfyui_local_only":True})
+    save()
+    history=None
+    for _ in range(120):
+        time.sleep(15)
+        h=requests.get(base_url+"/history/"+prompt_id,timeout=30)
+        h.raise_for_status()
+        data=h.json()
+        if prompt_id in data:
+            history=data[prompt_id]
+            if history.get("status",{}).get("completed"):
+                break
+            if history.get("status",{}).get("status_str")=="error":
+                raise RuntimeError(json.dumps(history.get("status"),default=str)[:4000])
+    if not history:
+        raise RuntimeError("Generation did not finish within 30 minutes.")
+    outputs=history.get("outputs",{})
+    video_meta=None
+    for node in outputs.values():
+        if node.get("videos"):
+            video_meta=node["videos"][0]; break
+    if not video_meta:
+        raise RuntimeError("ComfyUI completed without a video output: "+json.dumps(outputs,default=str)[:4000])
+    view_params=urllib.parse.urlencode({"filename":video_meta["filename"],"subfolder":video_meta.get("subfolder",""),"type":video_meta.get("type","output")})
+    raw=OUT/"wan22_founder_raw.mp4"
+    vr=requests.get(base_url+"/view?"+view_params,timeout=180)
+    vr.raise_for_status(); raw.write_bytes(vr.content)
+    final=OUT/"wan22_founder_i2v.mp4"
+    run(["ffmpeg","-y","-i",str(raw),"-vf","scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p","-r","24","-an","-c:v","libx264","-preset","veryfast","-crf","20","-movflags","+faststart",str(final)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    probe=subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_name,width,height,r_frame_rate","-of","json",str(final)],text=True)
+    receipt.update({
+      "status":"WAN22_FOUNDER_I2V_SUCCESS",
+      "finished_utc":datetime.now(timezone.utc).isoformat(),
+      "output":"wan22_founder_i2v.mp4",
+      "output_bytes":final.stat().st_size,
+      "ffprobe":json.loads(probe),
+      "note":"Single controlled I2V sample; requires visual review for identity fidelity."
+    })
+    save()
+    print(json.dumps(receipt,indent=2),flush=True)
+except Exception as e:
+    receipt.update({"status":"FAILED","error":repr(e),"traceback":traceback.format_exc(),"finished_utc":datetime.now(timezone.utc).isoformat()})
+    save()
+    print(json.dumps(receipt,indent=2),flush=True)
+    raise
+finally:
+    try:
+        if "proc" in globals() and proc.poll() is None: proc.terminate()
+    except Exception: pass
