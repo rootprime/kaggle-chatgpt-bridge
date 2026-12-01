@@ -311,10 +311,10 @@ jobs:
               else:
                   payload={"model":model,"prompt":prompt,"mode":"text","seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
                   print(f"Agnes fallback shot {idx}: keyframe hosting unavailable; using the fixed character description.",flush=True)
-              create_deadline=time.time()+12*60
               task=None
               attempt=0
-              while time.time()<create_deadline:
+              max_create_attempts=3
+              while attempt<max_create_attempts:
                   attempt+=1
                   response=requests.post(base+"/v1/videos",headers=headers,json=payload,timeout=90)
                   print(f"Agnes create attempt {attempt}: HTTP {response.status_code}",flush=True)
@@ -335,7 +335,7 @@ jobs:
                   retry_at=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
                   state={"status":"WAITING_FOR_QUOTA","topic":topic,"blocked_provider":"Agnes Video 2.5 Flash",
                     "blocked_at_shot":idx,"completed_shots":completed,"retry_after_utc":retry_at,
-                    "reason":"Agnes returned retryable queue/rate-limit responses throughout the bounded retry window."}
+                    "reason":"Agnes returned retryable queue/rate-limit responses across three bounded attempts."}
                   (out/"quota_wait.json").write_text(json.dumps(state,indent=2),encoding="utf-8")
                   report={"status":"WAITING_FOR_QUOTA","topic":topic,"shots_generated":len(completed),
                     "blocked_at_shot":idx,"retry_after_utc":retry_at,
