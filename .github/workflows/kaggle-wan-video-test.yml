@@ -2,6 +2,14 @@ name: Kaggle Bridge - Wan 2.1 Video Test
 
 on:
   workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic for the independent Kaggle T4 video candidate"
+        required: true
+        type: string
+        default: "Earn using AI agents in 2027"
+  issues:
+    types: [opened]
   push:
     branches: [main]
     paths:
@@ -12,12 +20,14 @@ permissions:
 
 jobs:
   wan-t4-video-test:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE WAN TEST]'))
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-wan21-video-test
+      KERNEL_SLUG: chatgpt-bridge-wan21-aiagents-2027
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'Earn using AI agents in 2027' }}
 
     steps:
       - name: Check credentials
@@ -62,7 +72,7 @@ jobs:
           import json, os
           metadata = {
               "id": os.environ["KERNEL_ID"],
-              "title": "ChatGPT Bridge Wan 2.1 Video Test",
+              "title": "ChatGPT Bridge Wan 2.1 AI Agents 2027 Candidate",
               "code_file": "main.py",
               "language": "python",
               "kernel_type": "script",
@@ -135,19 +145,18 @@ jobs:
               )
               pipe.enable_model_cpu_offload()
 
+              topic = __TOPIC_JSON__
               prompt = (
-                  "Photorealistic premium science-fiction film shot, one compact "
-                  "humanoid service robot perfectly centered and fully visible from "
-                  "head to feet. The robot has a distinctive brushed titanium body, "
-                  "subtle amber optical eyes and precise mechanical joints. It takes "
-                  "several deliberate natural steps toward the camera through a "
-                  "richly detailed futuristic Tokyo street at blue hour after rain. "
-                  "Wet asphalt mirrors vivid cyan and amber signage, steam drifts "
-                  "from street vents, distant autonomous vehicles pass softly out "
-                  "of focus. Smooth low-angle backward tracking camera, maintaining "
-                  "the robot in the center of frame. Strong readable subject lighting, "
-                  "realistic metal reflections, cinematic contrast, atmospheric depth, "
-                  "high-end science-fiction cinematography, physically coherent motion."
+                  f"Premium Japanese anime feature-film realism, cinematic vertical portrait shot about {topic}. "
+                  "The same clearly adult male technology founder, angular face, defined jaw, dark swept-back hair, "
+                  "subtle short stubble, focused intelligent eyes, charcoal tailored jacket and black crew-neck. "
+                  "He stands in a sophisticated dark technology studio as luminous autonomous AI agent interfaces "
+                  "activate around him: one agent researches, another builds a workflow, another verifies business "
+                  "results. Distinct glass panels show abstract moving diagrams only, no readable text. "
+                  "The founder makes one deliberate hand gesture and the connected agent network responds in sequence. "
+                  "Slow cinematic dolly-in, restrained navy and amber lighting, detailed expressive face, "
+                  "natural hand motion, coherent body movement, premium anime cinematography, atmospheric depth. "
+                  "Preserve a single adult human subject; no robots, no extra people, no logos, no subtitles."
               )
               negative = (
                   "underexposed, nearly black, silhouette, static image, frozen motion, "
@@ -223,6 +232,16 @@ jobs:
               raise
           PY
 
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          p=Path("kernel/main.py")
+          s=p.read_text()
+          s=s.replace("__TOPIC_JSON__",json.dumps(os.environ["TOPIC"].strip()[:500]))
+          p.write_text(s)
+          print("Configured topic-specific Kaggle T4 candidate for:",os.environ["TOPIC"].strip()[:200])
+          PY
+
           kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
 
       - name: Wait for Kaggle video generation
@@ -282,7 +301,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kaggle-wan21-robot-short
+          name: kaggle-wan21-aiagents-candidate
           path: |
             output/wan_robot_vertical_short.mp4
             output/wan_video_receipt.json
