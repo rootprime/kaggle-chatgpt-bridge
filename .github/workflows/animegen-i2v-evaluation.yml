@@ -59,8 +59,11 @@ jobs:
 
           SPACE = "zerogpu-aoti/wan2-2-fp8da-aoti-faster"
           BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
-          topic = os.environ["TOPIC"].strip()
-          # Reuse the approved founder reference from the preserved LTX checkpoint.
+          raw_topic = os.environ["TOPIC"].strip()
+          # SHOT5 selects the actual final frame of preserved LTX shot 4 for temporal continuity.
+          is_shot5 = raw_topic.startswith("SHOT5|")
+          topic = raw_topic.split("|", 1)[1].strip() if is_shot5 else raw_topic
+          # Reuse the approved founder reference or the previous shot endpoint.
           artifact_id = "15480863317"
           artifact_url = f"https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/{artifact_id}/zip"
           ar = requests.get(artifact_url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}, timeout=120)
@@ -68,9 +71,10 @@ jobs:
           Path("source/checkpoint.zip").write_bytes(ar.content)
           import zipfile
           with zipfile.ZipFile("source/checkpoint.zip") as z:
-              matches = [n for n in z.namelist() if n.endswith("character_reference.png")]
+              wanted = "shots/shot_4_last_frame.png" if is_shot5 else "character_reference.png"
+              matches = [n for n in z.namelist() if n.endswith(wanted)]
               if len(matches) != 1:
-                  raise RuntimeError(f"Expected one character_reference.png in checkpoint; found {matches}")
+                  raise RuntimeError(f"Expected one {wanted} in checkpoint; found {matches}")
               Path("output/wan_input.png").write_bytes(z.read(matches[0]))
           image = Image.open("output/wan_input.png").convert("RGB")
           # Preserve the approved portrait framing; resize to a Wan-friendly vertical frame.
@@ -133,7 +137,7 @@ jobs:
               "space": SPACE,
               "model": "Wan 2.2 I2V A14B FP8 + Lightx2v fast LoRA",
               "topic": topic,
-              "input_source": "approved character_reference.png from preserved LTX checkpoint artifact 15480863317",
+              "input_source": ("shot_4_last_frame.png from preserved LTX checkpoint artifact 15480863317" if is_shot5 else "approved character_reference.png from preserved LTX checkpoint artifact 15480863317"),
               "authentication": "HF_TOKEN supplied; authenticated account quota and priority",
               "quota_preflight_remaining_seconds": remaining,
               "quota_reset_at": str(quota.resets_at),
@@ -184,14 +188,19 @@ jobs:
           print("Connected to public Space; pinned replica:", sp.replica)
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
+          if is_shot5:
+              action = ("Continue seamlessly from the supplied final frame. The same founder lowers his hands, turns from the wall of glowing screens, "
+                        "then walks slowly into a warm, elegant research library. He pauses beside a desk covered with organized reports and open books, "
+                        "then notices a small glowing lightbulb-like hologram forming above one page. Keep the same face, hair, stubble, jacket, "
+                        "body proportions and cinematic anime rendering. Smooth restrained camera drift, natural walking and hand motion, one continuous shot.")
+          else:
+              action = ("The founder turns toward the luminous agent network, eyes visibly track moving lights, raises one hand and naturally opens his fingers "
+                        "as glowing network threads connect behind him. Subtle breathing and shoulder movement, stable face and anatomy, one continuous shot.")
           prompt = (
               "Premium cinematic Japanese anime feature-film realism, coherent natural character animation. " + topic + ". "
               "Preserve the exact mature male founder identity, adult face, swept-back dark hair, subtle stubble, "
-              "charcoal jacket and black crew-neck from the input frame. He turns his head toward the luminous agent network, "
-              "eyes visibly track the moving lights, raises one hand and naturally opens his fingers as glowing network "
-              "threads connect behind him. Subtle breathing, shoulder movement, realistic hand articulation, hair and jacket "
-              "move in a soft studio breeze. Slow controlled camera push-in, volumetric city light, one continuous shot, "
-              "stable face and anatomy. No text or writing."
+              "charcoal jacket and black crew-neck from the input frame. " + action + " "
+              "Volumetric cinematic lighting, consistent character design, no text or writing."
           )
           negative = (
               "text, letters, words, numbers, glyphs, symbols, signs, logos, subtitles, watermark, "
