@@ -15,9 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 100
     env:
-      KAGGLE_USERNAME: \${{ secrets.KAGGLE_USERNAME }}
-      KAGGLE_KEY: \${{ secrets.KAGGLE_KEY }}
-      GH_TOKEN: \${{ github.token }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      GH_TOKEN: ${{ github.token }}
       KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v
 
     steps:
@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          KERNEL_ID="\${KAGGLE_USERNAME}/\${KERNEL_SLUG}"
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
           for i in $(seq 1 180); do
             echo "Kaggle status check $i/180"
@@ -123,7 +123,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          kaggle kernels output "\${KAGGLE_USERNAME}/\${KERNEL_SLUG}" -p output
+          kaggle kernels output "${KAGGLE_USERNAME}/${KERNEL_SLUG}" -p output
           test -s output/wan22_founder_i2v_receipt.json
           cat output/wan22_founder_i2v_receipt.json
           python - <<'PY'
@@ -145,7 +145,6 @@ jobs:
           path: |
             output/wan22_founder_i2v.mp4
             output/wan22_founder_i2v_receipt.json
-            output/founder_reference.png
             output/comfyui.log
             output/kaggle-kernel.log
           if-no-files-found: ignore
