@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Anime shot to generate"
+        description: "Founder-reference image-to-video shot"
         required: true
         type: string
         default: "An android discovers a glowing seed in an abandoned underground botanical garden"
@@ -23,8 +23,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'An android discovers a glowing seed in an abandoned underground botanical garden' }}
     steps:
       - name: Checkout
@@ -62,22 +60,24 @@ jobs:
           SPACE = "zerogpu-aoti/wan2-2-fp8da-aoti-faster"
           BASE = "https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space"
           topic = os.environ["TOPIC"].strip()
-          # Generate this test's own input frame; do not depend on a stale artifact ID.
-          flux_url = f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-          flux_prompt = ("Vertical 9:16 premium Japanese anime feature-film still. The same mature 35-year-old male tech founder, "
-            "angular adult face, defined jaw, dark swept-back hair, subtle stubble, charcoal tailored jacket, black crew-neck, "
-            "stands in a sophisticated high-rise operations studio at night. A luminous network of autonomous agents glows "
-            "behind him. Cinematic navy and amber lighting, detailed painterly realism, adult proportions, expressive face, "
-            "natural hands, no text, no letters, no logos, no watermark. " + topic)
-          fr = requests.post(flux_url, headers={'Authorization':'Bearer '+os.environ['CLOUDFLARE_API_TOKEN']},
-            json={'prompt':flux_prompt,'steps':4}, timeout=300)
-          if not fr.ok: raise RuntimeError(f'Cloudflare FLUX source frame failed HTTP {fr.status_code}: {fr.text[:1000]}')
-          fj = fr.json()
-          encoded = (fj.get('result') or {}).get('image')
-          if not encoded: raise RuntimeError('Cloudflare FLUX returned no image payload: '+str(fj)[:800])
-          Path('output/wan_input.png').write_bytes(base64.b64decode(encoded))
-          image = Image.open('output/wan_input.png').convert('RGB')
-          image.save('output/wan_input.png')
+          # Reuse the approved founder reference from the preserved LTX checkpoint.
+          artifact_id = "15480863317"
+          artifact_url = f"https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/{artifact_id}/zip"
+          ar = requests.get(artifact_url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}, timeout=120)
+          ar.raise_for_status()
+          Path("source/checkpoint.zip").write_bytes(ar.content)
+          import zipfile
+          with zipfile.ZipFile("source/checkpoint.zip") as z:
+              matches = [n for n in z.namelist() if n.endswith("character_reference.png")]
+              if len(matches) != 1:
+                  raise RuntimeError(f"Expected one character_reference.png in checkpoint; found {matches}")
+              Path("output/wan_input.png").write_bytes(z.read(matches[0]))
+          image = Image.open("output/wan_input.png").convert("RGB")
+          # Preserve the approved portrait framing; resize to a Wan-friendly vertical frame.
+          from PIL import ImageOps
+          image = ImageOps.fit(image, (720, 1280), method=Image.Resampling.LANCZOS, centering=(0.5, 0.42))
+          image.save("output/wan_input.png")
+
 
           class PinnedSpace:
               """Keep upload, queue, SSE and output download on one replica."""
@@ -133,7 +133,7 @@ jobs:
               "space": SPACE,
               "model": "Wan 2.2 I2V A14B FP8 + Lightx2v fast LoRA",
               "topic": topic,
-              "input_source": "previous accepted LTX artifact scene_1_last_frame.jpg; top strip cropped",
+              "input_source": "approved character_reference.png from preserved LTX checkpoint artifact 15480863317",
               "authentication": "HF_TOKEN supplied; authenticated account quota and priority",
               "quota_preflight_remaining_seconds": remaining,
               "quota_reset_at": str(quota.resets_at),
