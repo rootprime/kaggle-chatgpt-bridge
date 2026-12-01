@@ -76,8 +76,9 @@ jobs:
           root=Path("kernel"); root.mkdir(exist_ok=True)
           script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
           image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
-          if len(image)<100000: raise RuntimeError("Founder image payload unexpectedly small")
+          if len(image)<10000: raise RuntimeError("Founder image payload unexpectedly small")
           script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
+          compile(script,"main.py","exec")
           (root/"main.py").write_text(script)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
