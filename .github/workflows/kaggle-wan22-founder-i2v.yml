@@ -1,0 +1,153 @@
+name: Kaggle Wan 2.2 Founder Image-to-Video Test
+
+on:
+  workflow_dispatch:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  wan22-founder-i2v:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE WAN22 FOUNDER TEST]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      KAGGLE_USERNAME: \${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: \${{ secrets.KAGGLE_KEY }}
+      GH_TOKEN: \${{ github.token }}
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify credentials and prepare private Kaggle kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle
+          mkdir -p "$HOME/.kaggle" kernel output
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+
+      - name: Retrieve approved founder reference from prior checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, requests, zipfile, io
+          from pathlib import Path
+          url="https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15480863317/zip"
+          r=requests.get(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"},timeout=120)
+          r.raise_for_status()
+          z=zipfile.ZipFile(io.BytesIO(r.content))
+          matches=[n for n in z.namelist() if n.endswith("character_reference.png")]
+          if len(matches)!=1: raise RuntimeError(f"Expected one founder reference image; found {matches}")
+          Path("output/character_reference.png").write_bytes(z.read(matches[0]))
+          print("Founder reference retrieved; bytes:",Path("output/character_reference.png").stat().st_size)
+          PY
+
+      - name: Build private Kaggle kernel payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, base64
+          from pathlib import Path
+          root=Path("kernel"); root.mkdir(exist_ok=True)
+          script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+          image=base64.b64encode(Path("output/character_reference.png").read_bytes()).decode("ascii")
+          if len(image)<100000: raise RuntimeError("Founder image payload unexpectedly small")
+          script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
+          (root/"main.py").write_text(script)
+          metadata={
+            "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
+            "title":"Private Wan 2.2 Founder I2V Smoke Test",
+            "code_file":"main.py",
+            "language":"python",
+            "kernel_type":"script",
+            "is_private":True,
+            "enable_gpu":True,
+            "enable_internet":True,
+            "dataset_sources":[],
+            "competition_sources":[],
+            "kernel_sources":[],
+            "model_sources":[]
+          }
+          (root/"kernel-metadata.json").write_text(json.dumps(metadata,indent=2))
+          print("Private kernel payload prepared; founder image embedded without committing it to the repository.")
+          PY
+
+      - name: Submit Kaggle T4 kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
+
+      - name: Wait for Kaggle generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="\${KAGGLE_USERNAME}/\${KERNEL_SLUG}"
+          completed=false
+          for i in $(seq 1 180); do
+            echo "Kaggle status check $i/180"
+            status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
+            echo "$status"
+            if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
+            if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
+              kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+              cat output/kaggle-kernel.log
+              exit 1
+            fi
+            sleep 30
+          done
+          if [ "$completed" != "true" ]; then
+            kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+            cat output/kaggle-kernel.log
+            echo "Kaggle kernel did not complete within 90 minutes."
+            exit 1
+          fi
+
+      - name: Retrieve and validate generated video
+        shell: bash
+        run: |
+          set -euo pipefail
+          kaggle kernels output "\${KAGGLE_USERNAME}/\${KERNEL_SLUG}" -p output
+          test -s output/wan22_founder_i2v_receipt.json
+          cat output/wan22_founder_i2v_receipt.json
+          python - <<'PY'
+          import json, os
+          with open("output/wan22_founder_i2v_receipt.json") as f: r=json.load(f)
+          if r.get("status")!="WAN22_FOUNDER_I2V_SUCCESS":
+              raise SystemExit("Wan 2.2 test did not produce a validated output: "+str(r.get("status")))
+          p="output/wan22_founder_i2v.mp4"
+          if not os.path.isfile(p) or os.path.getsize(p)<100000:
+              raise SystemExit("Final MP4 missing or too small")
+          print("Validated MP4:",os.path.getsize(p),"bytes")
+          PY
+
+      - name: Upload test video and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan22-founder-i2v-kaggle-t4
+          path: |
+            output/wan22_founder_i2v.mp4
+            output/wan22_founder_i2v_receipt.json
+            output/founder_reference.png
+            output/comfyui.log
+            output/kaggle-kernel.log
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
