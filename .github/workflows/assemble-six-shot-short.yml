@@ -116,7 +116,7 @@ jobs:
               srt += [str(n),f"{stamp(start)} --> {stamp(end)}",cue,""]; cursor=end
           Path("output/subtitles.srt").write_text("\n".join(srt),encoding="utf-8")
           final="output/final_short.mp4"
-          filt="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=42,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=150'"
+          filt="tpad=stop_mode=clone:stop_duration=10,subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=26,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=190'"
           subprocess.run(["ffmpeg","-y","-i",str(assembly),"-i","output/voice.mp3","-i","output/original_score.wav",
             "-filter_complex",f"[1:a]volume=1.0,aresample=48000[voice];[2:a]volume=0.22,aresample=48000[score];[voice][score]amix=inputs=2:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
             "-vf",filt,"-map","0:v:0","-map","[a]","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
