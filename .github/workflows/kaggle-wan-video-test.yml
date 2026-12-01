@@ -22,7 +22,7 @@ jobs:
   wan-t4-video-test:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE WAN TEST]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 75
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -251,8 +251,8 @@ jobs:
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
 
-          for i in $(seq 1 360); do
-            echo "Kaggle Wan video status check $i/360"
+          for i in $(seq 1 120); do
+            echo "Kaggle Wan video status check $i/120 (30-second interval; 60-minute cap)"
             status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
             echo "$status"
 
@@ -272,9 +272,10 @@ jobs:
           done
 
           if [ "$completed" != "true" ]; then
-            echo "Timed out waiting for Kaggle Wan generation."
+            echo "Timed out after 60 minutes waiting for Kaggle Wan generation."
             mkdir -p output
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-wan-kernel.log 2>&1 || true
+            cat output/kaggle-wan-kernel.log
             exit 1
           fi
 
