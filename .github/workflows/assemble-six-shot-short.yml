@@ -80,7 +80,7 @@ jobs:
             "Build a reliable agent workflow. Prove the savings. Charge for the result.")
           Path("output/narration.txt").write_text(narration,encoding="utf-8")
           async def voice():
-              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-2%",volume="+0%").save("output/voice.mp3")
+              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="+15%",volume="+0%").save("output/voice.mp3")
           asyncio.run(voice())
           # Original, royalty-free synthesized underscore: restrained low pulse and soft harmonic bed.
           sr=48000
@@ -97,6 +97,8 @@ jobs:
           # Phrase-level captions timed to the measured voice duration.
           voice_probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json","output/voice.mp3"],text=True))
           vd=float(voice_probe["format"]["duration"])
+          if vd > duration - 0.25:
+              raise RuntimeError(f"Narration is too long for the six-shot edit: voice={vd:.2f}s, visuals={duration:.2f}s. Refusing to cut off speech.")
           cues=[
             "Businesses don't buy AI agents. They buy outcomes.",
             "In 2027, automate one expensive, repetitive workflow:",
@@ -128,7 +130,7 @@ jobs:
                   return f"{h}:{m:02d}:{sec:02d}.{cs:02d}"
               safe=cue.replace("{","(").replace("}",")")
               ass.append(f"Dialogue: 0,{assstamp(start)},{assstamp(end)},Default,,0,0,0,,{safe}")
-          Path("output/subtitles.ass").write_text("\\n".join(ass),encoding="utf-8")
+          Path("output/subtitles.ass").write_text("\n".join(ass),encoding="utf-8")
           final="output/final_short.mp4"
           filt="subtitles=output/subtitles.ass"
           subprocess.run(["ffmpeg","-y","-i",str(assembly),"-i","output/voice.mp3","-i","output/original_score.wav",
