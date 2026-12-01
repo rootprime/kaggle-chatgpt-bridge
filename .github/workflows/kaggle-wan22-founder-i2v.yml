@@ -18,7 +18,7 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
-      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-2
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-3
 
     steps:
       - name: Checkout
@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           test -n "$KAGGLE_USERNAME"
           test -n "$KAGGLE_KEY"
-          python -m pip install --upgrade kaggle six
+          python -m pip install --upgrade kaggle six pillow
           mkdir -p "$HOME/.kaggle" kernel output
           python - <<'PY'
           import json, os
@@ -59,7 +59,11 @@ jobs:
           matches=[n for n in z.namelist() if n.endswith("character_reference.png")]
           if len(matches)!=1: raise RuntimeError(f"Expected one founder reference image; found {matches}")
           Path("output/character_reference.png").write_bytes(z.read(matches[0]))
-          print("Founder reference retrieved; bytes:",Path("output/character_reference.png").stat().st_size)
+          from PIL import Image
+          im=Image.open("output/character_reference.png").convert("RGB")
+          im.thumbnail((384,576),Image.Resampling.LANCZOS)
+          im.save("output/founder_reference.jpg",format="JPEG",quality=82,optimize=True)
+          print("Founder reference prepared as compact JPEG; bytes:",Path("output/founder_reference.jpg").stat().st_size)
           PY
 
       - name: Build private Kaggle kernel payload
@@ -71,13 +75,13 @@ jobs:
           from pathlib import Path
           root=Path("kernel"); root.mkdir(exist_ok=True)
           script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
-          image=base64.b64encode(Path("output/character_reference.png").read_bytes()).decode("ascii")
+          image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
           if len(image)<100000: raise RuntimeError("Founder image payload unexpectedly small")
           script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
           (root/"main.py").write_text(script)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"chatgpt bridge wan22 founder i2v 2",
+            "title":"chatgpt bridge wan22 founder i2v 3",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
