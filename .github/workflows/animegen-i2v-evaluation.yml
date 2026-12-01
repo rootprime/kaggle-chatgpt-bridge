@@ -62,19 +62,24 @@ jobs:
           raw_topic = os.environ["TOPIC"].strip()
           # SHOT5 selects the actual final frame of preserved LTX shot 4 for temporal continuity.
           is_shot5 = raw_topic.startswith("SHOT5|")
-          topic = raw_topic.split("|", 1)[1].strip() if is_shot5 else raw_topic
-          # Reuse the approved founder reference or the previous shot endpoint.
-          artifact_id = "15480863317"
+          is_shot6 = raw_topic.startswith("SHOT6|")
+          topic = raw_topic.split("|", 1)[1].strip() if (is_shot5 or is_shot6) else raw_topic
+          # Reuse the approved LTX endpoint for shot 5 or shot 5 endpoint for shot 6.
+          artifact_id = "15528916226" if is_shot6 else "15480863317"
           artifact_url = f"https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/{artifact_id}/zip"
           ar = requests.get(artifact_url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"}, timeout=120)
           ar.raise_for_status()
           Path("source/checkpoint.zip").write_bytes(ar.content)
           import zipfile
           with zipfile.ZipFile("source/checkpoint.zip") as z:
-              wanted = "shots/shot_4_last_frame.png" if is_shot5 else "character_reference.png"
-              matches = [n for n in z.namelist() if n.endswith(wanted)]
+              if is_shot6:
+                  wanted = "candidate_frame.jpg"
+                  matches = [n for n in z.namelist() if n.endswith(wanted)]
+              else:
+                  wanted = "shots/shot_4_last_frame.png" if is_shot5 else "character_reference.png"
+                  matches = [n for n in z.namelist() if n.endswith(wanted)]
               if len(matches) != 1:
-                  raise RuntimeError(f"Expected one {wanted} in checkpoint; found {matches}")
+                  raise RuntimeError(f"Expected one {wanted} in source artifact; found {matches}")
               Path("output/wan_input.png").write_bytes(z.read(matches[0]))
           image = Image.open("output/wan_input.png").convert("RGB")
           # Preserve the approved portrait framing; resize to a Wan-friendly vertical frame.
@@ -137,7 +142,7 @@ jobs:
               "space": SPACE,
               "model": "Wan 2.2 I2V A14B FP8 + Lightx2v fast LoRA",
               "topic": topic,
-              "input_source": ("shot_4_last_frame.png from preserved LTX checkpoint artifact 15480863317" if is_shot5 else "approved character_reference.png from preserved LTX checkpoint artifact 15480863317"),
+              "input_source": ("shot 5 candidate_frame.jpg from artifact 15528916226" if is_shot6 else ("shot_4_last_frame.png from preserved LTX checkpoint artifact 15480863317" if is_shot5 else "approved character_reference.png from preserved LTX checkpoint artifact 15480863317")),
               "authentication": "HF_TOKEN supplied; authenticated account quota and priority",
               "quota_preflight_remaining_seconds": remaining,
               "quota_reset_at": str(quota.resets_at),
@@ -188,7 +193,13 @@ jobs:
           print("Connected to public Space; pinned replica:", sp.replica)
           print("Uploading source frame...")
           uploaded = sp.upload("output/wan_input.png")
-          if is_shot5:
+          if is_shot6:
+              action = ("Continue directly from the supplied shot 5 endpoint. The same founder studies the glowing idea above the research desk, "
+                        "then confidently turns toward a panoramic window overlooking a futuristic city at dawn. Behind him, several elegant holographic "
+                        "AI agent workstreams connect into one coordinated system, suggesting a real business operation rather than fantasy magic. "
+                        "He gives a subtle decisive nod as the network stabilizes. Preserve exact face, hairstyle, stubble, jacket, proportions and anime film look. "
+                        "Finish on a strong composed hero frame with a slow camera pullback, natural motion, one continuous shot.")
+          elif is_shot5:
               action = ("Continue seamlessly from the supplied final frame. The same founder lowers his hands, turns from the wall of glowing screens, "
                         "then walks slowly into a warm, elegant research library. He pauses beside a desk covered with organized reports and open books, "
                         "then notices a small glowing lightbulb-like hologram forming above one page. Keep the same face, hair, stubble, jacket, "
