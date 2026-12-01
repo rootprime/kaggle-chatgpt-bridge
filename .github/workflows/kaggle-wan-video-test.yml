@@ -26,7 +26,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-wan21-aiagents-2027
+      KERNEL_SLUG: chatgpt-bridge-wan-2-1-ai-agents-2027-candidate
       TOPIC: ${{ github.event.inputs.topic || 'Earn using AI agents in 2027' }}
 
     steps:
@@ -72,7 +72,7 @@ jobs:
           import json, os
           metadata = {
               "id": os.environ["KERNEL_ID"],
-              "title": "ChatGPT Bridge Wan 2.1 AI Agents 2027 Candidate",
+              "title": "ChatGPT Bridge Wan 2 1 AI Agents 2027 Candidate",
               "code_file": "main.py",
               "language": "python",
               "kernel_type": "script",
