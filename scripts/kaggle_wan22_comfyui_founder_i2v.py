@@ -50,7 +50,7 @@ def api_json(url, data=None, files=None):
     return r.json()
 
 try:
-    if "__CHARACTER_IMAGE_BASE64__" in IMAGE_B64:
+    if IMAGE_B64 == "MISSING_IMAGE_DATA":
         raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
     import torch
     receipt.update({
