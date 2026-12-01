@@ -1,0 +1,159 @@
+name: Assemble six-shot AI agents Short
+
+on:
+  push:
+    paths:
+      - '.github/workflows/assemble-six-shot-short.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      LTX_ARTIFACT_ID: "15480863317"
+      SHOT5_ARTIFACT_ID: "15528916226"
+      SHOT6_ARTIFACT_ID: "15543213854"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg and narration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade requests numpy edge-tts
+
+      - name: Restore four preserved LTX shots and two Wan continuations
+        run: |
+          set -euo pipefail
+          mkdir -p work/ltx work/shot5 work/shot6 output
+          python - <<'PY'
+          import os,requests,zipfile,io
+          repo=os.environ["REPO"]; token=os.environ["GH_TOKEN"]
+          h={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
+          for key,dest in [("LTX_ARTIFACT_ID","work/ltx"),("SHOT5_ARTIFACT_ID","work/shot5"),("SHOT6_ARTIFACT_ID","work/shot6")]:
+              aid=os.environ[key]
+              u=f"https://api.github.com/repos/{repo}/actions/artifacts/{aid}/zip"
+              r=requests.get(u,headers=h,timeout=180); r.raise_for_status()
+              with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+                  z.extractall(dest)
+                  print(f"Restored artifact {aid}: {len(z.namelist())} files")
+          PY
+          for i in 1 2 3 4; do test -s "work/ltx/shots/shot_${i}.mp4"; done
+          test -s work/shot5/wan_candidate.mp4
+          test -s work/shot6/wan_candidate.mp4
+          cp work/shot5/wan_candidate.mp4 work/shot_5.mp4
+          cp work/shot6/wan_candidate.mp4 work/shot_6.mp4
+
+      - name: Normalize, narrate, caption and assemble
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import subprocess,json,asyncio,wave
+          from pathlib import Path
+          import numpy as np, edge_tts
+          root=Path("work"); norm=root/"normalized"; norm.mkdir(exist_ok=True)
+          inputs=[root/"ltx"/"shots"/f"shot_{i}.mp4" for i in range(1,5)]+[root/f"shot_{i}.mp4" for i in (5,6)]
+          for i,p in enumerate(inputs,1):
+              if not p.exists(): raise SystemExit(f"Missing source shot {i}: {p}")
+              out=norm/f"shot_{i:02d}.mp4"
+              cmd=["ffmpeg","-y","-i",str(p),"-an",
+                "-vf","scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p",
+                "-r","30","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
+                "-an","-movflags","+faststart",str(out)]
+              subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=width,height,r_frame_rate","-of","json",str(out)],text=True))
+              print(f"Normalized shot {i}: {probe['format']['duration']} sec")
+          concat=norm/"concat.txt"
+          concat.write_text("".join(f"file '{(norm/f'shot_{i:02d}.mp4').resolve()}'\n" for i in range(1,7)))
+          assembly=Path("output/visual_assembly.mp4")
+          subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-movflags","+faststart",str(assembly)],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          narration=("Businesses pay for results, not AI agents. In 2026, 56 percent of surveyed organizations planned research and reporting use cases. "
+            "The opportunity is to solve a costly workflow: gather data, connect tools, verify outputs, and deliver a measurable result. "
+            "Start with one repeatable problem. Build one reliable agent workflow. Charge for the outcome, not the hype.")
+          Path("output/narration.txt").write_text(narration,encoding="utf-8")
+          async def voice():
+              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-2%",volume="+0%").save("output/voice.mp3")
+          asyncio.run(voice())
+          # Original, royalty-free synthesized underscore: restrained low pulse and soft harmonic bed.
+          sr=48000
+          video_probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json",str(assembly)],text=True))
+          duration=float(video_probe["format"]["duration"])
+          t=np.arange(int(sr*duration),dtype=np.float32)/sr
+          beat=np.sin(2*np.pi*55*t)+0.35*np.sin(2*np.pi*82.41*t)+0.18*np.sin(2*np.pi*110*t)
+          pulse=0.55+0.45*np.sin(2*np.pi*0.12*t)
+          fade=np.minimum(1,t/1.2)*np.minimum(1,np.maximum(0,duration-t)/1.5)
+          music=0.055*beat*pulse*fade
+          with wave.open("output/original_score.wav","wb") as wf:
+              wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+              wf.writeframes((np.clip(music,-0.2,0.2)*32767).astype(np.int16).tobytes())
+          # Phrase-level captions timed to the measured voice duration.
+          voice_probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json","output/voice.mp3"],text=True))
+          vd=float(voice_probe["format"]["duration"])
+          cues=[
+            "Businesses pay for results, not AI agents.",
+            "In 2026, 56 percent of surveyed organizations planned research and reporting use cases.",
+            "The opportunity is to solve a costly workflow:",
+            "gather data, connect tools, verify outputs,",
+            "and deliver a measurable result.",
+            "Start with one repeatable problem.",
+            "Build one reliable agent workflow.",
+            "Charge for the outcome, not the hype."
+          ]
+          weights=[len(x.split()) for x in cues]; total=sum(weights); cursor=0.0; srt=[]
+          def stamp(x):
+              ms=int(round(x*1000)); h,ms=divmod(ms,3600000); m,ms=divmod(ms,60000); sec,ms=divmod(ms,1000)
+              return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+          for n,(cue,w) in enumerate(zip(cues,weights),1):
+              start=cursor; end=vd if n==len(cues) else cursor+vd*w/total
+              srt += [str(n),f"{stamp(start)} --> {stamp(end)}",cue,""]; cursor=end
+          Path("output/subtitles.srt").write_text("\n".join(srt),encoding="utf-8")
+          final="output/final_short.mp4"
+          filt="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=42,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV=150'"
+          subprocess.run(["ffmpeg","-y","-i",str(assembly),"-i","output/voice.mp3","-i","output/original_score.wav",
+            "-filter_complex",f"[1:a]volume=1.0,aresample=48000[voice];[2:a]volume=0.22,aresample=48000[score];[voice][score]amix=inputs=2:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+            "-vf",filt,"-map","0:v:0","-map","[a]","-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
+            "-r","30","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",final],
+            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate","-of","json",final],text=True))
+          v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
+          final_duration=float(p["format"]["duration"])
+          assert v["codec_name"]=="h264" and (v["width"],v["height"])==(1080,1920),v
+          assert a["codec_name"]=="aac" and final_duration>=20,(a,final_duration)
+          for sec in (1,4,8,12,16,19,21):
+              if sec<final_duration:
+                  subprocess.run(["ffmpeg","-y","-ss",str(sec),"-i",final,"-frames:v","1",f"output/frame_{sec:02d}.jpg"],
+                    check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          report={"status":"ASSEMBLED_METADATA_VALIDATED","topic":"Earn using AI agents in 2027",
+            "shots":6,"sources":["preserved LTX-2.5"]*4+["Wan 2.2 I2V"]*2,
+            "duration_seconds":final_duration,"resolution":"1080x1920","fps":v["r_frame_rate"],
+            "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"size_bytes":int(p["format"]["size"]),
+            "audio":"English AI narration + original synthesized score; generated shot audio intentionally omitted",
+            "captions":"burned-in English captions plus editable SRT",
+            "visual_review":"required before calling publish-ready; no auto-publishing"}
+          Path("output/production_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Upload finished Short and review evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-six-shot-ai-agents-short
+          path: |
+            output/final_short.mp4
+            output/visual_assembly.mp4
+            output/narration.txt
+            output/voice.mp3
+            output/original_score.wav
+            output/subtitles.srt
+            output/production_report.json
+            output/frame_*.jpg
+          retention-days: 14
+          compression-level: 0
