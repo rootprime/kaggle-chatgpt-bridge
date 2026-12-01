@@ -18,7 +18,7 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
-      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-test
 
     steps:
       - name: Checkout
@@ -72,7 +72,7 @@ jobs:
           (root/"main.py").write_text(script)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"ChatGPT Bridge Wan22 Founder I2V",
+            "title":"ChatGPT Bridge Wan22 Founder I2V Test",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
