@@ -27,7 +27,7 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       KERNEL_SLUG: chatgpt-bridge-wan21-aiagents-2027
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'Earn using AI agents in 2027' }}
+      TOPIC: ${{ github.event.inputs.topic || 'Earn using AI agents in 2027' }}
 
     steps:
       - name: Check credentials
