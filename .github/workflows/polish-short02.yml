@@ -1,0 +1,34 @@
+name: Polish Short 02
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  polish:
+    if: startsWith(github.event.issue.title, '[POLISH SHORT 02]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified source artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46834063585 --repo ${{ github.repository }} --name ltx25-multishot-short --dir source
+      - name: Render caption-safe final
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python3 scripts/polish_short02.py
+          cp source/youtube_package.json polished/
+          cp source/production_report.json polished/source_production_report.json
+      - name: Upload polished MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: short02-polished-final
+          path: |
+            polished/short02_polished.mp4
+            polished/captions.ass
+            polished/youtube_package.json
+            polished/source_production_report.json
+          retention-days: 30
