@@ -293,6 +293,64 @@ jobs:
               im.resize((512,768),Image.Resampling.LANCZOS).save(ref_path)
 
           def generate_agnes_shot(prompt, previous_frame, idx):
+              # Free, local fallback: preserve the current founder frame and animate a
+              # polished explanatory graphic. No external video API or paid credits.
+              from PIL import ImageDraw, ImageFont, ImageFilter
+              W,H=720,1280
+              bg=Image.open(previous_frame).convert("RGB").resize((W,H),Image.Resampling.LANCZOS)
+              bg=bg.filter(ImageFilter.GaussianBlur(10))
+              overlay=Image.new("RGBA",(W,H),(3,12,28,188))
+              canvas=Image.alpha_composite(bg.convert("RGBA"),overlay)
+              draw=ImageDraw.Draw(canvas)
+              font_path="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+              body_path="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+              try:
+                  f_title=ImageFont.truetype(font_path,34); f_body=ImageFont.truetype(body_path,23)
+                  f_label=ImageFont.truetype(font_path,18); f_step=ImageFont.truetype(font_path,22)
+              except OSError:
+                  f_title=f_body=f_label=f_step=ImageFont.load_default()
+              headings={
+                  3:("RULE-BASED AUTOMATION","Fixed triggers. Fixed steps. Predictable output.",["TRIGGER","FIXED RULES","OUTPUT"]),
+                  4:("AI AGENTS","A goal-driven system adapts within its permissions.",["GOAL","CONTEXT","TOOLS","RESULT"]),
+                  5:("A REAL BUSINESS EXAMPLE","A customer inquiry becomes a verified workflow.",["CRM","CHECK STOCK","DRAFT REPLY","HUMAN REVIEW"]),
+                  6:("CONTROLLED AUTONOMY","Useful agents need boundaries and verification.",["PERMISSIONS","VERIFY","APPROVE","DELIVER"])
+              }
+              heading,sub,steps=headings.get(idx,("AI WORKFLOW","Connect tools. Verify results. Deliver outcomes.",["INPUT","PROCESS","CHECK","OUTPUT"]))
+              draw.rounded_rectangle((34,48,686,1200),radius=28,outline=(40,190,255,210),width=3,fill=(4,18,38,218))
+              draw.text((62,82),"FOUNDER SYSTEMS  /  2027",font=f_label,fill=(90,210,255,255))
+              draw.line((62,125,658,125),fill=(30,145,210,220),width=2)
+              y=170
+              for line in [heading]:
+                  draw.text((62,y),line,font=f_title,fill=(245,250,255,255)); y+=66
+              # Wrap explanatory copy to a readable two-line block.
+              words=sub.split(); lines=[]; line=""
+              for word in words:
+                  candidate=(line+" "+word).strip()
+                  if draw.textlength(candidate,font=f_body)>570 and line:
+                      lines.append(line); line=word
+                  else: line=candidate
+              if line: lines.append(line)
+              for line in lines[:3]:
+                  draw.text((62,y),line,font=f_body,fill=(175,210,235,255)); y+=38
+              y+=50
+              for n,step in enumerate(steps):
+                  box=(62,y,658,y+112)
+                  draw.rounded_rectangle(box,radius=18,fill=(8,40,68,235),outline=(40,170,225,230),width=2)
+                  draw.ellipse((82,y+29,136,y+83),fill=(10,120,170,255),outline=(110,220,255,255),width=2)
+                  draw.text((99,y+42),str(n+1),font=f_label,fill=(255,255,255,255))
+                  draw.text((158,y+38),step,font=f_step,fill=(245,250,255,255))
+                  y+=138
+                  if n<len(steps)-1:
+                      draw.line((360,y-25,360,y-5),fill=(80,205,255,255),width=4)
+              draw.text((62,1135),"HUMAN OVERSIGHT  •  MEASURABLE OUTCOMES",font=f_label,fill=(95,205,245,255))
+              still=shots/f"shot_{idx}_local_fallback.jpg"
+              canvas.convert("RGB").save(still,quality=92)
+              target=shots/f"shot_{idx}_local_fallback.mp4"
+              vf="scale=900:1600,zoompan=z='1.0+0.035*on/95':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=96:s=720x1280:fps=24,fade=t=in:st=0:d=0.25,fade=t=out:st=3.7:d=0.25,format=yuv420p"
+              subprocess.run(["ffmpeg","-y","-loop","1","-i",str(still),"-vf",vf,"-t","4","-r","24","-an","-c:v","libx264","-preset","veryfast","-crf","20",str(target)],
+                  check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              print(f"Local motion-graphic fallback generated for shot {idx}; external video APIs were not called.",flush=True)
+              return str(target)
               key=os.environ.get("AGNES_API_KEY","").strip()
               if not key:
                   print("AGNES_API_KEY is unavailable; cannot use the secondary video backend.",flush=True)
@@ -425,7 +483,7 @@ jobs:
                   result=generate_agnes_shot(motion,previous,idx)
                   if result is None:
                       raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
-                  shot_provider="Agnes Video 2.5 Flash"
+                  shot_provider="Local FFmpeg motion-graphic fallback" if "_local_fallback.mp4" in result else "Agnes Video 2.5 Flash"
               else:
                   try:
                       job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
@@ -438,7 +496,7 @@ jobs:
                           result=generate_agnes_shot(motion,previous,idx)
                           if result is None:
                               raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
-                          shot_provider="Agnes Video 2.5 Flash"
+                          shot_provider="Local FFmpeg motion-graphic fallback" if "_local_fallback.mp4" in result else "Agnes Video 2.5 Flash"
                       else:
                           raise
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
