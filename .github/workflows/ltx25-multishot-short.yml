@@ -57,7 +57,8 @@ jobs:
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
           import re
           def normalize_topic(value):
-              value=(value or "").strip()
+              # Older checkpoints wrote a literal backslash-n before the real newline.
+              value=(value or "").replace("\\n"," ").strip()
               prefix="[LTX25 MULTISHOT]"
               if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
               if value.startswith("RUN_LTX25:"): value=value[len("RUN_LTX25:"):].strip()
