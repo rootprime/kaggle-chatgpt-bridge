@@ -28,12 +28,12 @@ Style: Default,DejaVu Sans,32,&H00FFFFFF,&H0000FFFF,&H00101828,&HAA07111F,1,0,0,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 captions=[
-("0:00:00.00","0:00:03.60","Automation follows\\\\Nfixed rules,"),
-("0:00:03.60","0:00:07.10","while AI agents adapt\\\\Nand make decisions"),
-("0:00:07.10","0:00:10.40","within permissions —\\\\Nwith human oversight"),
-("0:00:10.40","0:00:13.80","for critical actions.\\\\NBuild useful workflows,"),
-("0:00:13.80","0:00:16.20","connect tools and\\\\Nverify every result,"),
-("0:00:16.20","0:00:20.00","charge for measurable\\\\Nbusiness outcomes —"),
+("0:00:00.00","0:00:03.60","Automation follows\\Nfixed rules,"),
+("0:00:03.60","0:00:07.10","while AI agents adapt\\Nand make decisions"),
+("0:00:07.10","0:00:10.40","within permissions —\\Nwith human oversight"),
+("0:00:10.40","0:00:13.80","for critical actions.\\NBuild useful workflows,"),
+("0:00:13.80","0:00:16.20","connect tools and\\Nverify every result,"),
+("0:00:16.20","0:00:20.00","charge for measurable\\Nbusiness outcomes —"),
 ("0:00:20.00","0:00:24.10","not hype.")]
 for a,b,t in captions: body+=f"Dialogue: 0,{a},{b},Default,,0,0,0,,{t}\\n"
 open(ass,"w").write(body)
