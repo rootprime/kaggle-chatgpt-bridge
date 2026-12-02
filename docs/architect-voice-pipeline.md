@@ -1,8 +1,8 @@
 # The Architect — Human-Performance Voice Conversion Pipeline
 
-Status: **DESIGN APPROVED; SOURCE RECORDING NOT YET SELECTED**
+Status: **VOICE DIRECTION SELECTED; AUTHORIZED VOICE ASSETS REQUIRED BEFORE INFERENCE**
 
-This document defines the voice system for The Architect. The voice source may later be the user's own recording or a consenting human voice actor. The pipeline must support either without changing the downstream video workflow.
+This document defines the voice system for The Architect. Default source strategy is selected: use a consenting professional human voice performer for each script, and a separately authorized target-speaker reference/model to establish The Architect's stable converted vocal identity. Do not use the user's voice by default. The two-speaker conversion arrangement must be permissioned for recording, conversion, model training (if applicable), storage, commercial use, and publication.
 
 ## Non-negotiable requirements
 
@@ -23,7 +23,7 @@ This document defines the voice system for The Architect. The voice source may l
 - Intelligent, curious, composed, approachable and confident.
 - Avoid announcer delivery, exaggerated cinematic bass, constant excitement, metallic artifacts, over-smoothing, and robotic timing.
 
-The target identity is a direction, not a claim that a particular speaker or model already exists.
+The target identity is a fictional vocal profile, not an imitation of a celebrity or other identifiable person. Select a consenting target speaker whose natural voice matches this profile; do not select or clone a real person's voice without explicit authorization.
 
 ## Proposed architecture
 
@@ -73,7 +73,7 @@ These are candidates, not yet installed, validated, or approved for production. 
 
 ## Human recording specification
 
-The recording checklist should be delivered after a source speaker is selected. Initial technical target:
+The default performance source is a consenting professional voice actor. The target-speaker reference must come from a separately consenting speaker or an explicitly licensed voice model whose terms permit voice conversion and commercial publication. No user decision is required for this default. Initial technical target:
 - WAV, mono, PCM 16-bit or 24-bit, 44.1 kHz or 48 kHz.
 - Quiet room, consistent microphone distance, no music or room reverb.
 - Natural conversational delivery; do not force a deep voice or exaggerated acting.
@@ -85,14 +85,14 @@ Do not train a durable identity model from a tiny sample. First benchmark infere
 
 ## Voice model decision gate
 
-Before choosing or training a model, verify:
+Before using or training a model, verify:
 1. Speaker authorization covers conversion, model training (if any), storage, and publishing the resulting voice.
 2. Model and dataset licenses permit the intended commercial/non-commercial use.
 3. Inference can run within available compute without hidden paid API requirements.
 4. Model does not require uploading private recordings to an unapproved third party.
 5. Conversion preserves intelligibility, timing, emotion, consonants, breath and natural pitch movement.
 
-No provider or model is considered selected merely because it appears in this design.
+RVC/Applio remains the first open-source candidate, subject to a real benchmark and license review. No third-party voice model may be used until its provenance and permissions are verified.
 
 ## Automated QC gates
 
@@ -135,7 +135,7 @@ The workflow should not be run for a publication-intended Short until the TTS ca
 
 ## First proof of concept
 
-Once a source speaker is selected:
+Once the authorized performer and target-speaker assets are obtained:
 1. Capture a short, clean 8–12 second performance.
 2. Convert it with one candidate model.
 3. Compare source and converted audio for timing, emotion, clarity and artifacts.
@@ -143,4 +143,4 @@ Once a source speaker is selected:
 5. Review voice naturalness, facial synchronization, gestures and identity.
 6. Approve or reject before producing a full 30-second Short.
 
-**Current decision:** voice source remains undecided. No recording, voice model, training dataset, or production run is authorized by this design document.
+**Current decision:** use a consenting professional performer plus a separately authorized target voice identity. This production choice is locked; obtaining the required permissions and audio assets is an execution prerequisite, not a question to return to the user. No voice model has yet been trained and no recording has yet been obtained.
