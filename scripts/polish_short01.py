@@ -20,7 +20,15 @@ for block in raw.split("\n\n"):
     lines=block.splitlines()
     if len(lines)<3: continue
     times=lines[1].split(" --> ")
-    txt=" ".join(lines[2:]).replace("{","\\{").replace("}","\\}")
+    words=" ".join(lines[2:]).split()
+    rows=[]; row=""
+    for word in words:
+        candidate=(row+" "+word).strip()
+        if len(candidate)>30 and row:
+            rows.append(row); row=word
+        else: row=candidate
+    if row: rows.append(row)
+    txt=(chr(92)+"N").join(rows[:2]).replace("{","\\{").replace("}","\\}")
     body+=f"Dialogue: 0,{ass_time(times[0])},{ass_time(times[1])},Default,,0,0,0,,{txt}"+chr(10)
 ass=os.path.join(out,"captions.ass"); open(ass,"w",encoding="utf-8").write(body)
 outmp4=os.path.join(out,"short01_polished.mp4")
