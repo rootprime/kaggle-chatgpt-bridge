@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'RUN_LTX25:')) || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -40,7 +40,7 @@ jobs:
       CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || github.event.head_commit.message || '' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || '' }}
 
     steps:
       - name: Install production dependencies
