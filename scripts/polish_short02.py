@@ -11,7 +11,7 @@ with open(concat,"w") as f:
         if not os.path.isfile(p): raise FileNotFoundError(p)
         f.write("file " + repr(p) + chr(10))
 silent=os.path.join(out,"picture.mp4")
-subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",concat,"-an","-vf",
+subprocess.run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",concat,"-an","-vf",
 "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p",
 "-c:v","libx264","-preset","veryfast","-crf","19",silent],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
 ass=os.path.join(out,"captions.ass")
@@ -38,7 +38,7 @@ captions=[
 for a,b,t in captions: body+=f"Dialogue: 0,{a},{b},Default,,0,0,0,,{t.replace('|', chr(92)+'N')}" + chr(10)
 open(ass,"w").write(body)
 result="short02_polished.mp4"
-subprocess.run(["ffmpeg","-y","-i",silent,"-i",os.path.join(src,"voice.mp3"),"-i",os.path.join(src,"original_score.wav"),
+subprocess.run(["ffmpeg","-y","-loglevel","error","-i",silent,"-i",os.path.join(src,"voice.mp3"),"-i",os.path.join(src,"original_score.wav"),
 "-vf",f"subtitles={ass}:fontsdir=/usr/share/fonts/truetype/dejavu",
 "-filter_complex","[1:a]volume=1.0[voice];[2:a]volume=0.22[score];[voice][score]amix=inputs=2:duration=longest:dropout_transition=1,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
 "-map","0:v:0","-map","[a]","-t","24.12","-r","24","-c:v","libx264","-preset","medium","-crf","19","-c:a","aac","-b:a","160k","-movflags","+faststart",os.path.join(out,result)],
