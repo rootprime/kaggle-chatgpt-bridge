@@ -9,7 +9,7 @@ with open(concat,"w") as f:
     for i in range(1,7):
         p=os.path.abspath(os.path.join(shots,f"shot_{i}.mp4"))
         if not os.path.isfile(p): raise FileNotFoundError(p)
-        f.write(f"file '{p}'\\n")
+        f.write("file " + repr(p) + chr(10))
 silent=os.path.join(out,"picture.mp4")
 subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",concat,"-an","-vf",
 "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p",
@@ -35,7 +35,7 @@ captions=[
 ("0:00:13.80","0:00:16.20","connect tools and\\Nverify every result,"),
 ("0:00:16.20","0:00:20.00","charge for measurable\\Nbusiness outcomes —"),
 ("0:00:20.00","0:00:24.10","not hype.")]
-for a,b,t in captions: body+=f"Dialogue: 0,{a},{b},Default,,0,0,0,,{t}\\n"
+for a,b,t in captions: body+=f"Dialogue: 0,{a},{b},Default,,0,0,0,,{t.replace('|', chr(92)+'N')}" + chr(10)
 open(ass,"w").write(body)
 result="short02_polished.mp4"
 subprocess.run(["ffmpeg","-y","-i",silent,"-i",os.path.join(src,"voice.mp3"),"-i",os.path.join(src,"original_score.wav"),
