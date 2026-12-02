@@ -177,14 +177,15 @@ jobs:
             "three-piece suit, crisp white shirt and black tie in every shot. Preserve his facial proportions, hairstyle, age, "
             "wardrobe and overall identity across all six scenes. Cinematic photorealistic premium technology-commercial look, "
             "dark futuristic laboratory, deep navy shadows and restrained electric-blue holographic interface lighting.")
-          research_sources=[
-            {"publisher":"Anthropic","title":"The 2026 State of AI Agents: Going Deeper","url":"https://claude.com/resources/guides/the-2026-state-of-ai-agents-report/research-insights-part-ii-going-deeper",
-             "facts":["56% of respondents plan research and reporting agent use cases","60% identify data analysis and report generation as impactful","48% identify internal process automation as impactful"],
-             "caveat":"Survey findings describe respondent expectations and reported use cases, not guaranteed outcomes for every business."},
-            {"publisher":"UiPath","title":"2026 AI Adoption & Orchestration Survey","url":"https://www.uipath.com/newsroom/uipath-ai-adoption-orchestration-survey-2026",
-             "facts":["Survey of 590 senior technology practitioners at large companies","38% cite data quality, 37% workflow integration, and 33% governance as adoption challenges","Only 29% say orchestration is fully embedded"],
-             "caveat":"The survey covered companies with at least $1B annual revenue and 1,000 employees; do not generalize its percentages to all small businesses."}
-          ]
+          topic_lower=topic.casefold()
+          if "memory" in topic_lower and ("agent" in topic_lower or "ai" in topic_lower):
+              research_sources=[
+                {"publisher":"LangChain","title":"LangGraph: Add memory","url":"https://docs.langchain.com/oss/python/langgraph/add-memory","supported_context":"Primary technical documentation describing short-term and long-term memory patterns in agent applications."},
+                {"publisher":"Packer et al.","title":"MemGPT: Towards LLMs as Operating Systems","url":"https://arxiv.org/abs/2310.08560","supported_context":"Research paper proposing a memory hierarchy and management approach for LLM systems."}
+              ]
+          else:
+              research_sources=[]
+              print("No topic-specific research source set is configured for this topic; script generation must avoid statistics and source-dependent claims.")
           script_path=Path("output")/"script_plan.json"
           script_plan={}
           if script_path.exists():
@@ -642,7 +643,7 @@ jobs:
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
             "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
             "script_model":"Cloudflare Workers AI @cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            "research_status":"Research brief supplied to script model; independent factual verification remains required",
+            "research_status":"Topic-matched primary references supplied when configured; independent source review and factual verification remain required",
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
             "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
             "visual_review":"mandatory human review; technical success is not publication approval"}
