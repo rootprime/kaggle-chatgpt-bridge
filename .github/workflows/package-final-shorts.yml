@@ -19,6 +19,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 46866014037 --repo ${{ github.repository }} --name short02-polished-final --dir short02
+      - name: Download clean Short 01 source footage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46763511674 --repo ${{ github.repository }} --name final-six-shot-ai-agents-short --dir short01_source
+      - name: Download clean Short 02 source footage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46834063585 --repo ${{ github.repository }} --name ltx25-multishot-short --dir short02_source
       - name: Create thumbnails and metadata
         run: |
           sudo apt-get update
