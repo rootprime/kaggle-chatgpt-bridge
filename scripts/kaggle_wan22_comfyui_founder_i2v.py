@@ -14,7 +14,7 @@ receipt = {
     "task": "image-to-video",
     "source": "VideoGen approved founder character_reference.png",
     "resolution": "480x832",
-    "frames": 33,
+    "frames": 65,
     "steps": 12,
     "fps": 24,
     "public_tunnel": False,
@@ -151,7 +151,7 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"Wan22ImageToVideoLatent","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":33,"batch_size":1}},
+      "8":{"class_type":"Wan22ImageToVideoLatent","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
       "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["5",0],"negative":["6",0],"latent_image":["8",0],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
@@ -163,7 +163,7 @@ try:
     receipt.update({"status":"GENERATING","prompt_id":prompt_id,"comfyui_local_only":True})
     save()
     history=None
-    for _ in range(120):
+    for _ in range(240):
         time.sleep(15)
         h=requests.get(base_url+"/history/"+prompt_id,timeout=30)
         h.raise_for_status()
@@ -175,7 +175,7 @@ try:
             if history.get("status",{}).get("status_str")=="error":
                 raise RuntimeError(json.dumps(history.get("status"),default=str)[:4000])
     if not history:
-        raise RuntimeError("Generation did not finish within 30 minutes.")
+        raise RuntimeError("Generation did not finish within 60 minutes.")
     outputs=history.get("outputs",{})
     video_meta=None
     for node in outputs.values():
