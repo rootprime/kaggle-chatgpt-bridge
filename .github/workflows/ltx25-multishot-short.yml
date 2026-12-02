@@ -171,10 +171,11 @@ jobs:
           (Path("output")/"topic.txt").write_text(topic+"\n",encoding="utf-8")
           account=os.environ["CLOUDFLARE_ACCOUNT_ID"]; cf_token=os.environ["CLOUDFLARE_API_TOKEN"]
           out=Path("output"); shots=out/"shots"
-          character=("The same clearly adult 35-year-old male technology founder: angular face, defined jaw, dark swept-back hair, "
-            "subtle short stubble, focused intelligent eyes, charcoal tailored jacket, black crew-neck. Preserve exact identity, "
-            "age, facial structure, hairstyle and wardrobe across every shot. Premium Japanese anime feature-film realism, "
-            "mature proportions, cinematic navy and restrained amber lighting.")
+          character=("The same adult male founder from the approved Founder Base Character reference: tousled textured black hair, "
+            "light short stubble, defined youthful face, confident approachable expression. He wears the same tailored dark navy "
+            "three-piece suit, crisp white shirt and black tie in every shot. Preserve his facial proportions, hairstyle, age, "
+            "wardrobe and overall identity across all six scenes. Cinematic photorealistic premium technology-commercial look, "
+            "dark futuristic laboratory, deep navy shadows and restrained electric-blue holographic interface lighting.")
           research_sources=[
             {"publisher":"Anthropic","title":"The 2026 State of AI Agents: Going Deeper","url":"https://claude.com/resources/guides/the-2026-state-of-ai-agents-report/research-insights-part-ii-going-deeper",
              "facts":["56% of respondents plan research and reporting agent use cases","60% identify data analysis and report generation as impactful","48% identify internal process automation as impactful"],
@@ -194,16 +195,19 @@ jobs:
                   print("Saved script plan predates research grounding; regenerating it.")
           if not script_plan:
               plan_prompt = (
-                "Create a compelling 24-second vertical anime technology explainer for YouTube Shorts. "
+                "Create a compelling 24-second vertical cinematic technology explainer for YouTube Shorts. "
                 "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
-                "Narration must be 45-58 words, conversational, evidence-grounded, and contain no unsupported precise claims. "
-                "Use a strong first-second hook. Explain that businesses pay for measurable workflow outcomes, not an AI agent itself. "
-                "Show one practical service opportunity and end with a memorable action. Use only the supplied research facts, "
-                "attribute survey claims, and make no guaranteed-income promises. "
+                "Narration must be 45-58 words, conversational, accurate and contain no unsupported precise claims. "
+                "Use a strong first-second hook. Clearly distinguish rule-based automation (fixed triggers and steps) from AI agents "
+                "(goal-directed systems that can interpret context, choose tools and adapt within permissions). Explain that agents "
+                "are not magic and still need guardrails, verification and human oversight for consequential actions. "
+                "Show one practical business example and end with a memorable action. Do not promise guaranteed income. "
                 "Scenes must be an array of exactly 6 objects, each with beat and visual strings. "
                 "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
-                "Keep the same adult male host in charcoal jacket and black crew-neck in every scene, but make the environments, "
-                "props, visual metaphors and action specifically about the supplied topic. No on-screen text, logos or watermarks. "
+                "Keep the same male founder in a dark navy three-piece suit, white shirt and black tie in every scene, matching the "
+                "approved character reference description. Use a dark futuristic lab with restrained blue holographic interfaces. "
+                "Make environments, props and actions specifically explain the difference between automation and agents. "
+                "No on-screen text, logos or watermarks. "
                 "Research brief: " + json.dumps(research_sources) + "\nTopic: " + topic
               )
               model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
