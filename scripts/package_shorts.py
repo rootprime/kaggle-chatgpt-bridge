@@ -24,7 +24,7 @@ for item in items:
  d.rounded_rectangle((72,92,500,158),radius=20,fill=(0,35,65,220),outline=(65,190,255,255),width=3)
  d.text((100,106),"FOUNDER SYSTEMS",font=ftag,fill=(130,220,255,255))
  y=1400
- for line in item["thumb"].split("\\n"):
+ for line in item["thumb"].splitlines():
   d.text((72,y),line,font=ftitle,fill=(255,255,255,255),stroke_width=3,stroke_fill=(0,0,0,220)); y+=100
  d.rounded_rectangle((72,y+20,820,y+88),radius=18,fill=(0,125,190,235))
  d.text((100,y+35),item["tag"],font=fsub,fill=(255,255,255,255))
