@@ -13,10 +13,10 @@ for item in items:
  subprocess.run(["ffmpeg","-y","-loglevel","error","-ss","2","-i",video,"-frames:v","1",frame],check=True)
  im=Image.open(frame).convert("RGB").resize((1080,1920),Image.Resampling.LANCZOS)
  # Add a restrained lower gradient and typography, preserving the actual video frame.
- overlay=Image.new("RGBA",im.size,(0,0,0,0)); px=overlay.load()
+ overlay=Image.new("RGBA",im.size,(0,0,0,0)); od=ImageDraw.Draw(overlay)
  for y in range(1050,1920):
   alpha=int(215*((y-1050)/(1920-1050))**0.8)
-  for x in range(1080): px[x,y]=(2,10,24,alpha)
+  od.line((0,y,1079,y),fill=(2,10,24,alpha))
  im=Image.alpha_composite(im.convert("RGBA"),overlay)
  d=ImageDraw.Draw(im)
  bold="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
