@@ -469,9 +469,8 @@ jobs:
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
-              if new_generated >= 1 and idx < len(scenes) and not use_agnes:
-                  print(f"Checkpoint saved after shot {idx}. Remaining shots will continue in the next run.",flush=True)
-                  raise SystemExit(0)
+              # Continue through the remaining scenes in this run; the quota guard
+              # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
           # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
           concat=out/"shots_concat.txt"
