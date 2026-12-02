@@ -1,0 +1,34 @@
+name: Polish Short 01
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  polish:
+    if: startsWith(github.event.issue.title, '[POLISH SHORT 01]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified source artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 46763511674 --repo ${{ github.repository }} --name final-six-shot-ai-agents-short --dir source
+      - name: Render consistent caption-safe final
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python3 scripts/polish_short01.py
+          cp source/narration.txt polished01/
+          cp source/production_report.json polished01/source_production_report.json
+      - name: Upload polished MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: short01-polished-final
+          path: |
+            polished01/short01_polished.mp4
+            polished01/captions.ass
+            polished01/narration.txt
+            polished01/source_production_report.json
+          retention-days: 30
