@@ -4,10 +4,10 @@ from PIL import Image,ImageDraw,ImageFont,ImageEnhance
 root="package"
 os.makedirs(root,exist_ok=True)
 items=[
- {"key":"short01","file":"short01/short01_polished.mp4","title":"Earn Using AI Agents in 2027","thumb":"EARN WITH\nAI AGENTS","tag":"2027 PLAYBOOK","description":"Businesses pay for outcomes, not AI hype. Learn how to identify one expensive repetitive workflow, connect trusted tools, verify results and build a reliable AI agent workflow.","hashtags":["#AIAgents","#Automation","#Business","#AI2027","#Entrepreneurship"]},
- {"key":"short02","file":"short02/short02_polished.mp4","title":"AI Agents vs AI Automation: What's the Difference?","thumb":"AI AGENTS vs\nAUTOMATION","tag":"WHAT'S THE DIFFERENCE?","description":"Traditional automation follows fixed rules. AI agents adapt within permissions and need human oversight for critical actions. Learn the difference and how to build measurable workflows.","hashtags":["#AIAgents","#Automation","#ArtificialIntelligence","#BusinessEfficiency","#AI"]}]
+ {"key":"short01","file":"short01/short01_polished.mp4","thumb_source":"short01_source/visual_assembly.mp4","title":"Earn Using AI Agents in 2027","thumb":"EARN WITH\nAI AGENTS","tag":"2027 PLAYBOOK","description":"Businesses pay for outcomes, not AI hype. Learn how to identify one expensive repetitive workflow, connect trusted tools, verify results and build a reliable AI agent workflow.","hashtags":["#AIAgents","#Automation","#Business","#AI2027","#Entrepreneurship"]},
+ {"key":"short02","file":"short02/short02_polished.mp4","thumb_source":"short02_source/shots/shot_1.mp4","title":"AI Agents vs AI Automation: What's the Difference?","thumb":"AI AGENTS vs\nAUTOMATION","tag":"WHAT'S THE DIFFERENCE?","description":"Traditional automation follows fixed rules. AI agents adapt within permissions and need human oversight for critical actions. Learn the difference and how to build measurable workflows.","hashtags":["#AIAgents","#Automation","#ArtificialIntelligence","#BusinessEfficiency","#AI"]}]
 for item in items:
- video=item["file"]
+ video=item["thumb_source"]
  if not os.path.isfile(video): raise FileNotFoundError(video)
  frame=f"package/{item['key']}_frame.jpg"
  subprocess.run(["ffmpeg","-y","-loglevel","error","-ss","2","-i",video,"-frames:v","1",frame],check=True)
