@@ -135,12 +135,14 @@ try:
     uploaded=up.json()
     image_name=uploaded["name"]
     prompt = (
-        "Use the exact same adult male founder from the input image. Preserve his face shape, eyes, swept-back dark hair, "
-        "subtle stubble, charcoal jacket, black crew-neck, proportions and premium Japanese anime feature-film rendering. "
-        "He stands in the same warm sophisticated technology library. He makes a restrained natural head turn toward a "
-        "softly glowing holographic AI workflow above a desk, then slightly raises one hand as three fine luminous lines "
-        "connect behind him. Subtle breathing, natural eye movement, believable fingers, gentle cinematic camera push-in. "
-        "One continuous shot, same identity, same outfit, no cuts, no text, no logos."
+        "A restrained, natural portrait animation of the exact same adult male founder in the input image. "
+        "Preserve his face, eyes, swept-back dark hair, subtle stubble, charcoal jacket, black crew-neck, body proportions "
+        "and premium Japanese anime feature-film rendering. Preserve the original warm technology-library background "
+        "and composition. He remains in place with relaxed shoulders; subtle natural breathing, a small shift of the eyes "
+        "toward the camera, then a very slight head turn and calm confident micro-smile. Keep both hands out of frame. "
+        "Camera is almost locked, with only an extremely subtle slow cinematic push-in. Natural human motion, smooth and "
+        "understated, consistent lighting and facial structure throughout. One continuous shot, no cuts, no holograms, "
+        "no glowing lines, no energy effects, no new objects, no text, no logos."
     )
     negative = "face morphing, different person, changed hairstyle, changed clothing, extra people, duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, abrupt cuts, text, subtitles, watermark, logo, low detail, blurry"
     workflow = {
