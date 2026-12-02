@@ -21,6 +21,8 @@ jobs:
         run: gh run download 46866014037 --repo ${{ github.repository }} --name short02-polished-final --dir short02
       - name: Create thumbnails and metadata
         run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
           python3 -m pip install --user Pillow
           python3 scripts/package_shorts.py
           cp short01/short01_polished.mp4 package/
