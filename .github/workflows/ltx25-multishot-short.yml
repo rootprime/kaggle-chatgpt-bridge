@@ -564,7 +564,7 @@ jobs:
 
           # Final mix: preserve native scene audio, place narration forward, score low.
           subprocess.run(["ffmpeg","-y","-i",str(out/"ltx_native_assembly.mp4"),"-i",str(out/"voice.mp3"),"-i",str(out/"original_score.wav"),
-            "-filter_complex","[0:a]volume=0.30,aresample=44100[model];[1:a]volume=1.15,aresample=44100[voice];[2:a]volume=0.20,aresample=44100[score];[model][voice][score]amix=inputs=3:duration=first:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+            "-filter_complex","[0:a]volume=0.30,aresample=44100[model];[1:a]volume=1.15,aresample=44100[voice];[2:a]volume=0.20,aresample=44100[score];[model][voice][score]amix=inputs=3:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
             "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(out/"final_short.mp4")],
             check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
 
