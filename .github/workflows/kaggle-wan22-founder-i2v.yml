@@ -18,7 +18,7 @@ jobs:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
-      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-4
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-5
 
     steps:
       - name: Checkout
@@ -75,6 +75,11 @@ jobs:
           from pathlib import Path
           root=Path("kernel"); root.mkdir(exist_ok=True)
           script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+          old_prompt = """Use the exact same adult male founder from the input image. Preserve his face shape, eyes, swept-back dark hair, subtle stubble, charcoal jacket, black crew-neck, proportions and premium Japanese anime feature-film rendering. He stands in the same warm sophisticated technology library. He makes a restrained natural head turn toward a softly glowing holographic AI workflow above a desk, then slightly raises one hand as three fine luminous lines connect behind him. Subtle breathing, natural eye movement, believable fingers, gentle cinematic camera push-in. One continuous shot, same identity, same outfit, no cuts, no text, no logos."""
+          new_prompt = """A restrained, natural portrait animation of the exact same adult male founder in the input image. Preserve his face, eyes, swept-back dark hair, subtle stubble, charcoal jacket, black crew-neck, body proportions and premium Japanese anime feature-film rendering. Preserve the original warm technology-library background and composition. He remains in place with relaxed shoulders; subtle natural breathing, a small shift of the eyes toward the camera, then a very slight head turn and calm confident micro-smile. Keep both hands out of frame. Camera is almost locked, with only an extremely subtle slow cinematic push-in. Natural human motion, smooth and understated, consistent lighting and facial structure throughout. One continuous shot, no cuts, no holograms, no glowing lines, no energy effects, no new objects, no text, no logos."""
+          if old_prompt not in script:
+              raise RuntimeError("Expected original founder prompt was not found; refusing to submit an unmodified test.")
+          script=script.replace(old_prompt,new_prompt,1)
           image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
           if len(image)<10000: raise RuntimeError("Founder image payload unexpectedly small")
           script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
@@ -82,7 +87,7 @@ jobs:
           (root/"main.py").write_text(script)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"chatgpt bridge wan22 founder i2v 4",
+            "title":"chatgpt bridge wan22 founder i2v 5",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
