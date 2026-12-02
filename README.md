@@ -2,6 +2,12 @@
 
 This repository contains a checkpointed production pipeline for vertical anime-style YouTube Shorts.
 
+## The Architect voice direction
+
+The new presenter voice direction is human-performance voice conversion, not TTS. A real, authorized speaker must record each narration; a conversion model may change vocal identity while preserving the performance. The voice source is currently undecided, so no recording or voice model is configured yet.
+
+See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the target voice, consent and privacy requirements, candidate components, QC gates, lip-sync order, and implementation steps. The existing LTX workflow still contains a legacy `edge-tts` narration step and is not compliant with this new direction. Do not use its TTS output as The Architect's voice; replace that stage and implement a fail-closed human-recording gate before production.
+
 ## Submit a topic
 
 1. Open **Issues → New issue → Produce a cinematic anime Short**.
