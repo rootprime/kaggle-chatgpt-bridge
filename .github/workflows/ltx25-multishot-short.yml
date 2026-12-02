@@ -189,27 +189,31 @@ jobs:
           script_plan={}
           if script_path.exists():
               candidate=json.loads(script_path.read_text(encoding="utf-8"))
-              if candidate.get("research_version")==2:
+              cached_topic=" ".join(str(candidate.get("topic","")).split()).casefold()
+              requested_topic=" ".join(topic.split()).casefold()
+              if candidate.get("research_version")==3 and cached_topic==requested_topic:
                   script_plan=candidate
-                  print("Reusing the current research-grounded script plan; no regeneration.")
+                  print("Reusing a topic-matched script plan (version 3).")
               else:
-                  print("Saved script plan predates research grounding; regenerating it.")
+                  print("Cached script is missing, stale, or belongs to another topic; regenerating.")
           if not script_plan:
               plan_prompt = (
                 "Create a compelling 24-second vertical cinematic technology explainer for YouTube Shorts. "
                 "Return ONLY one valid JSON object with keys: title, description, hashtags, narration, scenes. "
                 "Narration must be 45-58 words, conversational, accurate and contain no unsupported precise claims. "
-                "Use a strong first-second hook. Clearly distinguish rule-based automation (fixed triggers and steps) from AI agents "
-                "(goal-directed systems that can interpret context, choose tools and adapt within permissions). Explain that agents "
-                "are not magic and still need guardrails, verification and human oversight for consequential actions. "
-                "Show one practical business example and end with a memorable action. Do not promise guaranteed income. "
+                "Use a strong first-second hook. The supplied topic is the single subject of the video. "
+                "Explain that topic directly; do not substitute a neighboring or generic AI topic. "
+                "Every narration sentence and all six scene beats must contribute to explaining the supplied topic. "
+                "Do not introduce unrelated themes such as monetization, automation-versus-agents, or business adoption unless the topic explicitly asks for them. "
+                "Use only defensible general statements from the supplied research brief. Do not invent statistics, dates, study findings, or citations. "
+                "If the brief does not support a precise claim, omit that claim. "
+                "Narration must be 45-58 words, conversational and coherent as a standalone explanation. "
                 "Scenes must be an array of exactly 6 objects, each with beat and visual strings. "
                 "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
-                "Keep the same male founder in a dark navy three-piece suit, white shirt and black tie in every scene, matching the "
-                "approved character reference description. Use a dark futuristic lab with restrained blue holographic interfaces. "
-                "Make environments, props and actions specifically explain the difference between automation and agents. "
-                "No on-screen text, logos or watermarks. "
-                "Research brief: " + json.dumps(research_sources) + "\nTopic: " + topic
+                "Keep the same male founder in a dark navy three-piece suit, white shirt and black tie in every scene, matching the approved character reference. "
+                "Show the founder clearly in every scene; do not replace him with abstract diagrams or text-only cards. "
+                "Use a dark futuristic lab with restrained blue holographic interfaces. No on-screen text, logos or watermarks. "
+                "Research brief: " + json.dumps(research_sources) + "\nExact topic: " + topic
               )
               model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
               ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
@@ -254,8 +258,10 @@ jobs:
                   print(f"Applied minimum-length guardrail phrase ({narration_words} words).",flush=True)
           if not (40<=narration_words<=58):
               raise RuntimeError(f"Script narration must fit a 24-second Short (40-58 words); got {narration_words}.")
+          # Topic binding prevents an old script from being reused for a different request.
+          script_plan["topic"]=topic
           script_plan["research_sources"]=research_sources
-          script_plan["research_version"]=2
+          script_plan["research_version"]=3
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
@@ -615,7 +621,8 @@ jobs:
               srt.extend([str(number),f"{srt_time(start)} --> {srt_time(end)}",caption,""])
               cursor=end
           (out/"subtitles.srt").write_text("\n".join(srt),encoding="utf-8")
-          subtitle_filter="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=100'"
+          # Smaller, two-line-safe captions with a larger bottom safe-area margin.
+          subtitle_filter="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=150,MarginL=64,MarginR=64'"
           subprocess.run(["ffmpeg","-y","-i",str(uncaptioned),"-vf",subtitle_filter,
             "-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
             "-c:a","copy","-movflags","+faststart",str(final_video)],
@@ -629,14 +636,16 @@ jobs:
           for sec,name in [(1,"frame_01.jpg"),(5,"frame_05.jpg"),(9,"frame_09.jpg"),(13,"frame_13.jpg"),(17,"frame_17.jpg"),(21,"frame_21.jpg")]:
               subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          report={"status":"GENERATED_METADATA_VALIDATED","topic":topic,"model":"Lightricks/LTX-2.5 with Agnes Video 2.5 Flash fallback",
+          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with Agnes Video 2.5 Flash fallback",
             "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
             "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
             "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
             "script_model":"Cloudflare Workers AI @cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            "research_status":"AI-generated script; independent factual research and verification not yet integrated",
-            "visual_review":"required before calling publish-ready"}
+            "research_status":"Research brief supplied to script model; independent factual verification remains required",
+            "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
+            "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
+            "visual_review":"mandatory human review; technical success is not publication approval"}
           (out/"production_report.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           PY
