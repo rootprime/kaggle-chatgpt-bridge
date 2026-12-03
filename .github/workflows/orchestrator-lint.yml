@@ -56,9 +56,10 @@ jobs:
           assert "python3 scripts/final_video_qc.py" in package_text, "Final video QC gate is not wired into packaging"
 
           qc_path=Path("scripts/final_video_qc.py")
-          compile(qc_path.read_text(encoding="utf-8"),str(qc_path),"exec")
-          assert "1080x1920" in qc_path.read_text(encoding="utf-8")
-          assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_path.read_text(encoding="utf-8")
+          qc_source=qc_path.read_text(encoding="utf-8")
+          compile(qc_source,str(qc_path),"exec")
+          assert "1080x1920" in qc_source
+          assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
           issue_template=yaml.safe_load(Path(".github/ISSUE_TEMPLATE/short-production.yml").read_text(encoding="utf-8"))
           assert issue_template.get("title","").startswith("[LTX25 MULTISHOT]")
