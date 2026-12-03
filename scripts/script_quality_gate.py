@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Deterministic pre-render quality gate for research-grounded six-scene Shorts."""
+"""Deterministic pre-render quality gate for research-grounded six-scene Shorts.
+
+A passing result is structural evidence only, never publication approval.
+"""
 from __future__ import annotations
 
 import argparse
