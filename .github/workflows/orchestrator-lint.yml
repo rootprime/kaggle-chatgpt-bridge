@@ -12,6 +12,7 @@ on:
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
+      - 'scripts/create_human_review_checklist.py'
   workflow_dispatch:
 
 permissions:
@@ -104,6 +105,13 @@ jobs:
           compile(script_gate_source,str(script_gate_path),"exec")
           assert "script_quality_gate.py" in production_text
           assert "script_quality_report.json" in production_text
+          review_path=Path("scripts/create_human_review_checklist.py")
+          review_source=review_path.read_text(encoding="utf-8")
+          compile(review_source,str(review_path),"exec")
+          package_source=Path(".github/workflows/package-final-shorts.yml").read_text(encoding="utf-8")
+          assert "create_human_review_checklist.py" in package_source
+          assert "human_review_checklist.md" in review_source
+          assert "Publication automation is disabled" in review_source
           assert "duplicate_scene_pairs" in script_gate_source
           assert "TEXT_ONLY_PATTERNS" in script_gate_source
           assert "1080x1920" in qc_source
@@ -201,4 +209,29 @@ jobs:
             report=json.loads((root/"bad-report.json").read_text())
             assert report["status"]=="SCRIPT_QUALITY_BLOCKED" and report["duplicate_scene_pairs"]
           print("PASS: script quality gate accepts a distinct six-shot script and blocks short narration and duplicated scenes.")
+          PY
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            shorts=[]
+            for key in ("short01","short02"):
+              shorts.append({"key":key,"final_file":f"{key}_final.mp4","duration_seconds":30,
+                "resolution":"1080x1920","fps":30,"video_codec":"h264","audio_codec":"aac",
+                "audio_sample_rate":48000,"final_sha256":key})
+            (root/"production_manifest.json").write_text(json.dumps({
+              "status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","shorts":shorts}))
+            (root/"visual_qc_report.json").write_text(json.dumps({"status":"VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","warnings":["human review"]}))
+            (root/"asset_provenance_review.json").write_text(json.dumps({"status":"PROVENANCE_REVIEW_REQUIRED","unresolved_item_count":2}))
+            subprocess.run([sys.executable,"scripts/create_human_review_checklist.py","--package",str(root)],check=True)
+            checklist=(root/"human_review_checklist.md").read_text()
+            assert "NOT APPROVED" in checklist and "voice source" in checklist
+            assert "Publication automation is disabled" in checklist
+            bad=dict(shorts[1]); bad["final_sha256"]=shorts[0]["final_sha256"]
+            (root/"production_manifest.json").write_text(json.dumps({
+              "status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","shorts":[shorts[0],bad]}))
+            result=subprocess.run([sys.executable,"scripts/create_human_review_checklist.py","--package",str(root)])
+            assert result.returncode!=0, "identical Shorts must be rejected"
+          print("PASS: review checklist is created only for two distinct technically passed Shorts and keeps publication unapproved.")
           PY

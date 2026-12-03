@@ -8,6 +8,7 @@ on:
       - 'scripts/package_shorts.py'
       - 'scripts/asset_provenance.py'
       - 'scripts/visual_qc.py'
+      - 'scripts/create_human_review_checklist.py'
   issues:
     types: [opened]
   workflow_dispatch:
@@ -72,6 +73,8 @@ jobs:
         run: |
           python3 scripts/visual_qc.py --video package/short01_final.mp4 --video package/short02_final.mp4 \
             --output package/visual_qc_report.json --contact-sheet package/visual_qc_contact_sheet.jpg
+      - name: Create human review and publication sign-off checklist
+        run: python3 scripts/create_human_review_checklist.py --package package
       - name: Upload final review package
         uses: actions/upload-artifact@v4
         with:
