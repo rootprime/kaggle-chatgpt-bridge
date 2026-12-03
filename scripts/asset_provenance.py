@@ -74,9 +74,14 @@ def build_one(root: Path) -> dict:
             record = records.get(idx, {})
             provider = record.get("provider")
             model = record.get("model") or provider
+            prompt_hash = record.get("prompt_sha256")
+            note = (
+                "Provider, model and prompt hash captured; verify applicable model terms and publication rights."
+                if provider and model and prompt_hash
+                else "Restored checkpoint lacks complete provider/model/prompt provenance; recover original generation metadata."
+            )
             add(path, "generated_video_shot", provider, model,
-                record.get("prompt_sha256"), record.get("license_review_status", "UNVERIFIED"),
-                "Restored checkpoints without original provider/prompt records remain unresolved.")
+                prompt_hash, record.get("license_review_status", "UNVERIFIED"), note)
 
     # The voice track is intentionally reported, not modified: its replacement is
     # being handled by the separate authorized human-performance voice workflow.
