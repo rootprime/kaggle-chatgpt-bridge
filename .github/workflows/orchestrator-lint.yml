@@ -8,6 +8,7 @@ on:
       - '.github/workflows/package-final-shorts.yml'
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
+      - 'scripts/asset_provenance.py'
   workflow_dispatch:
 
 permissions:
@@ -69,6 +70,15 @@ jobs:
           production_text=production_path.read_text(encoding="utf-8")
           assert "Research the exact topic before script generation" in production_text
           assert "research_brief.json" in production_text
+          provenance_path=Path("scripts/asset_provenance.py")
+          provenance_source=provenance_path.read_text(encoding="utf-8")
+          compile(provenance_source,str(provenance_path),"exec")
+          assert "license_review_status" in provenance_source
+          assert "PROVENANCE_REVIEW_REQUIRED" in provenance_source
+          assert "Build asset provenance manifest" in production_text
+          package_text=package_path.read_text(encoding="utf-8")
+          assert "scripts/asset_provenance.py" in package_text
+          assert "asset_provenance_review.json" in package_text
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
