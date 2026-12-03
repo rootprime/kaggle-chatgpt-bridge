@@ -28,15 +28,27 @@ def ffmpeg_executable() -> str:
 
 def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image], float, int]:
     ffmpeg = ffmpeg_executable()
-    probe = subprocess.run(
-        [ffmpeg, "-hide_banner", "-i", str(video), "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"],
-        text=True, capture_output=True, check=False
-    )
-    match = re.search(r"Duration: (\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", probe.stderr)
-    if not match:
-        raise RuntimeError(f"Could not read video duration for {video}: {probe.stderr[-800:]}")
-    hours, minutes, seconds = match.groups()
-    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        probe = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
+            text=True, capture_output=True, check=True
+        )
+        duration = float(probe.stdout.strip())
+    else:
+        # imageio-ffmpeg ships ffmpeg but not ffprobe. Decode once and read the
+        # final progress timestamp; this works with the bundled binary in CI.
+        probe = subprocess.run(
+            [ffmpeg, "-v", "error", "-i", str(video), "-map", "0:v:0",
+             "-f", "null", "-", "-progress", "pipe:1", "-nostats"],
+            text=True, capture_output=True, check=False
+        )
+        match = re.search(r"out_time=(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", probe.stdout)
+        if not match:
+            raise RuntimeError(f"Could not read video duration for {video}: {probe.stderr[-1600:]}")
+        hours, minutes, seconds = match.groups()
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     frames_dir = work / video.stem
     frames_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run([
