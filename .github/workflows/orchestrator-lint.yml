@@ -62,6 +62,8 @@ jobs:
           package=yaml.safe_load(package_text)
           assert isinstance(package,dict) and isinstance(package.get("jobs"),dict), "Packaging workflow YAML structure invalid"
           assert "workflow_dispatch" in package_text, "Packaging workflow must support explicit run-ID inputs"
+          assert "SHORT02_POLISHED_RUN_ID != ''" in package_text
+          assert "short02_source/final_short.mp4" in package_text
           assert "python3 scripts/final_video_qc.py" in package_text, "Final video QC gate is not wired into packaging"
 
           qc_path=Path("scripts/final_video_qc.py")
