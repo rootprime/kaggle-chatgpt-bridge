@@ -13,7 +13,7 @@ See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the tar
 1. Open **Issues → New issue → Produce a cinematic anime Short**.
 2. Put the topic after the title prefix: `[LTX25 MULTISHOT] Your topic here`.
 3. Submit the issue. The issue title is the authoritative topic input.
-4. GitHub Actions generates a topic-specific script and six-scene storyboard with Cloudflare Workers AI.
+4. GitHub Actions first builds a topic-matched research brief from Crossref, arXiv and Wikipedia discovery APIs. Script generation is blocked if no sources are retrieved or the brief belongs to another topic. Cloudflare Workers AI then creates the script and six-scene storyboard from that brief.
 5. LTX-2.5 is attempted first. If its public ZeroGPU quota is exhausted, the workflow switches the remaining scenes to Agnes Video 2.5 Flash. When Cloudinary credentials are available, each Agnes scene is conditioned on the previous scene's final frame.
 6. Completed shots are checkpointed. If LTX quota is exhausted and Agnes is also unavailable, the run records `WAITING_FOR_QUOTA`, preserves checkpoints, and fails visibly instead of reporting a false success.
 7. Scheduled retries respect a six-hour cooldown after provider congestion. A deliberate **Run workflow** dispatch clears the wait marker and resumes from saved shots.
@@ -46,7 +46,7 @@ The final files are `short01_final.mp4` and `short02_final.mp4`. This is a techn
 
 ## Current limitations
 
-- Scriptwriting uses Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. It generates a hook, narration, title/description/hashtags and six scene directions. It does not independently research or fact-check claims yet.
+- Research discovery is implemented in `scripts/research_brief.py` and runs before script generation. It gathers topic-matched records from Crossref, arXiv and Wikipedia, stores source metadata/excerpts and a content hash, and refuses script generation when no usable source records are retrieved. These APIs provide discovery records, not proof: automated claim-level verification is not complete. Every factual claim still requires a human to inspect the linked full source, record evidence and approve the claim ledger. The workflow prohibits unsupported precise statistics, dates and predictions.
 - LTX-2.5 public ZeroGPU has a daily fair-use quota. The workflow includes an Agnes Video 2.5 Flash fallback when that quota is exhausted; the fallback has a successful 4.48-second 720×1280 H.264/AAC probe, but the complete six-scene hybrid fallback has not yet passed end-to-end validation.
 - Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. Queue retries are bounded; congestion is recorded as `WAITING_FOR_QUOTA`, never as successful production. A six-hour scheduled cooldown avoids repeatedly burning runners.
 - VideoGen produced a 24-second vertical reference export, but its account page says production API access requires a paid plan. It is not a required backend, and no upgrade is assumed.

@@ -149,6 +149,12 @@ jobs:
               print("No topic-scoped checkpoint exists; scheduled run safely skipped.")
           else:
               print("No checkpoint for this topic; starting a clean production run.")
+      - name: Research the exact topic before script generation
+        if: env.SKIP_PRODUCTION != 'true'
+        run: |
+          mkdir -p output
+          python -m pip install --quiet requests
+          python scripts/research_brief.py --topic "$TOPIC" --output output/research_brief.json
       - name: Generate six chained 4-second LTX-2.5 shots with quota guards
         if: env.SKIP_PRODUCTION != 'true'
         run: |
@@ -177,22 +183,24 @@ jobs:
             "three-piece suit, crisp white shirt and black tie in every shot. Preserve his facial proportions, hairstyle, age, "
             "wardrobe and overall identity across all six scenes. Cinematic photorealistic premium technology-commercial look, "
             "dark futuristic laboratory, deep navy shadows and restrained electric-blue holographic interface lighting.")
-          topic_lower=topic.casefold()
-          if "memory" in topic_lower and ("agent" in topic_lower or "ai" in topic_lower):
-              research_sources=[
-                {"publisher":"LangChain","title":"LangGraph: Add memory","url":"https://docs.langchain.com/oss/python/langgraph/add-memory","supported_context":"Primary technical documentation describing short-term and long-term memory patterns in agent applications."},
-                {"publisher":"Packer et al.","title":"MemGPT: Towards LLMs as Operating Systems","url":"https://arxiv.org/abs/2310.08560","supported_context":"Research paper proposing a memory hierarchy and management approach for LLM systems."}
-              ]
-          else:
-              research_sources=[]
-              print("No topic-specific research source set is configured for this topic; script generation must avoid statistics and source-dependent claims.")
+          research_path=Path("output")/"research_brief.json"
+          if not research_path.exists():
+              raise RuntimeError("Research brief is missing; refusing to generate an unresearched script.")
+          research_brief=json.loads(research_path.read_text(encoding="utf-8"))
+          if " ".join(str(research_brief.get("topic","")).split()).casefold() != " ".join(topic.split()).casefold():
+              raise RuntimeError("Research brief topic does not match the requested production topic.")
+          if research_brief.get("status") != "RESEARCH_DISCOVERY_COMPLETE_HUMAN_FACT_CHECK_REQUIRED":
+              raise RuntimeError("Research brief did not pass the discovery gate.")
+          research_sources=research_brief.get("sources",[])
+          if not research_sources:
+              raise RuntimeError("Research brief contains no source records.")
           script_path=Path("output")/"script_plan.json"
           script_plan={}
           if script_path.exists():
               candidate=json.loads(script_path.read_text(encoding="utf-8"))
               cached_topic=" ".join(str(candidate.get("topic","")).split()).casefold()
               requested_topic=" ".join(topic.split()).casefold()
-              if candidate.get("research_version")==3 and cached_topic==requested_topic:
+              if candidate.get("research_version")==4 and cached_topic==requested_topic:
                   script_plan=candidate
                   print("Reusing a topic-matched script plan (version 3).")
               else:
@@ -262,7 +270,8 @@ jobs:
           # Topic binding prevents an old script from being reused for a different request.
           script_plan["topic"]=topic
           script_plan["research_sources"]=research_sources
-          script_plan["research_version"]=3
+          script_plan["research_brief_sha256"]=research_brief.get("content_sha256")
+          script_plan["research_version"]=4
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
@@ -643,7 +652,9 @@ jobs:
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
             "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
             "script_model":"Cloudflare Workers AI @cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            "research_status":"Topic-matched primary references supplied when configured; independent source review and factual verification remain required",
+            "research_status":research_brief.get("status"),"research_source_count":len(research_sources),
+            "research_brief_sha256":research_brief.get("content_sha256"),
+            "fact_check_status":"HUMAN_REVIEW_REQUIRED","fact_check_checklist":research_brief.get("human_review_checklist",[]),
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
             "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
             "visual_review":"mandatory human review; technical success is not publication approval"}
