@@ -140,7 +140,7 @@ def main() -> int:
         ],
     }
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": status, "video_count": len(all_reports),
         "sample_count": sum(x["sample_count"] for x in all_reports),
