@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
-          python -m pip install --quiet pyyaml
+          python -m pip install --quiet pyyaml requests
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
@@ -76,3 +76,4 @@ jobs:
           assert issue_template.get("title","").startswith("[LTX25 MULTISHOT]")
           print(f"PASS: production YAML parsed; {checked} embedded Python scripts compile; packaging workflow parsed; final QC gate is wired and compiles; research discovery gate compiles and is wired; issue template parsed.")
           PY
+          python scripts/research_brief.py --topic "artificial intelligence" --output /tmp/research_brief.json
