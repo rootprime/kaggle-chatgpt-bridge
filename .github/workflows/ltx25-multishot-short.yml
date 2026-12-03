@@ -660,6 +660,10 @@ jobs:
           for sec,name in [(1,"frame_01.jpg"),(5,"frame_05.jpg"),(9,"frame_09.jpg"),(13,"frame_13.jpg"),(17,"frame_17.jpg"),(21,"frame_21.jpg")]:
               subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+          subprocess.run(["python","scripts/visual_qc.py","--video",str(out/"final_short.mp4"),
+            "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
+            check=True)
+          visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
           report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with Agnes Video 2.5 Flash fallback",
             "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
             "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
@@ -671,6 +675,7 @@ jobs:
             "fact_check_status":"HUMAN_REVIEW_REQUIRED","fact_check_checklist":research_brief.get("human_review_checklist",[]),
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
             "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
+            "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
             "visual_review":"mandatory human review; technical success is not publication approval"}
           (out/"production_report.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
@@ -698,7 +703,7 @@ jobs:
             output/quota_wait.json
             output/research_brief.json
             output/asset_generation_metadata.json
-            output/asset_provenance.json
+            output/asset_provenance.json\n            output/visual_qc_report.json\n            output/visual_qc_contact_sheet.jpg
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
