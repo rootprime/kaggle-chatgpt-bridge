@@ -6,7 +6,8 @@ on:
       - '.github/workflows/orchestrator-lint.yml'
       - '.github/workflows/ltx25-multishot-short.yml'
       - '.github/workflows/package-final-shorts.yml'
-      - 'scripts/final_video_qc.py'\n      - 'scripts/research_brief.py'
+      - 'scripts/final_video_qc.py'
+      - 'scripts/research_brief.py'
   workflow_dispatch:
 
 permissions:
