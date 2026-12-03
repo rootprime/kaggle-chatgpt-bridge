@@ -23,7 +23,7 @@ HEADERS = {"User-Agent": "AIShortResearchBot/1.0 (GitHub Actions research brief)
 
 
 def clean(value: str, limit: int = 900) -> str:
-    return re.sub(r"\\s+", " ", value or "").strip()[:limit]
+    return re.sub(r"\s+", " ", value or "").strip()[:limit]
 
 
 def get_json(url: str, params: dict | None = None) -> dict:
