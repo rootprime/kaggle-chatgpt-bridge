@@ -269,7 +269,8 @@ jobs:
               raise RuntimeError(f"Script narration must fit a 24-second Short (40-58 words); got {narration_words}.")
           # Topic binding prevents an old script from being reused for a different request.
           script_plan["topic"]=topic
-          script_plan["research_sources"]=research_sources\n          script_plan["research_brief_sha256"]=research_brief.get("content_sha256")
+          script_plan["research_sources"]=research_sources
+          script_plan["research_brief_sha256"]=research_brief.get("content_sha256")
           script_plan["research_version"]=4
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
