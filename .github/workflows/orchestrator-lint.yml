@@ -22,7 +22,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
-          sudo apt-get update\n          sudo apt-get install -y ffmpeg\n          python -m pip install --quiet pyyaml requests pillow numpy
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --quiet pyyaml requests pillow numpy
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
