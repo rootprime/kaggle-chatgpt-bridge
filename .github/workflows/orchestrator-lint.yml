@@ -162,6 +162,30 @@ jobs:
           print("PASS: visual QC samples the fixture video and creates a contact sheet.")
           PY
           python - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont
+          image=Image.new("RGB",(360,640),(8,14,30))
+          draw=ImageDraw.Draw(image)
+          font=ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",25)
+          lines=["AI AGENTS","PLAN TASKS","USE APPROVED TOOLS","CHECK RESULTS",
+            "ESCALATE WHEN NEEDED","KEEP HUMAN OVERSIGHT","LIMIT PERMISSIONS",
+            "MEASURE OUTCOMES","LOG EVERY ACTION"]
+          y=60
+          for line in lines:
+            draw.text((25,y),line,font=font,fill=(245,248,255))
+            y+=55
+          image.save("/tmp/text-heavy-slide.png")
+          PY
+          "$FFMPEG_BIN" -y -v error -loop 1 -i /tmp/text-heavy-slide.png -t 15 -r 24 -pix_fmt yuv420p -c:v libx264 /tmp/text-heavy-slide.mp4
+          python scripts/visual_qc.py --video /tmp/text-heavy-slide.mp4 --output /tmp/text-heavy-report.json --contact-sheet /tmp/text-heavy-sheet.jpg
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report=json.loads(Path("/tmp/text-heavy-report.json").read_text())
+          assert any("text-heavy slide/card layout detected" in x for x in report["hard_errors"]), report
+          assert report["videos"][0]["dense_text_slide_sample_count"] >= 4
+          print("PASS: OCR visual QC blocks repeated full-frame text-card/slideshow layouts.")
+          PY
+          python - <<'PY'
           import json, subprocess, sys, tempfile
           from pathlib import Path
           with tempfile.TemporaryDirectory() as tmp:
