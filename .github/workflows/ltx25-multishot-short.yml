@@ -293,6 +293,7 @@ jobs:
           ref_prompt=("Vertical portrait anime feature-film frame. "+character+" Standing in a cinematic technology environment inspired by this topic: "+topic+". "
                 "The environment contains visual elements relevant to the topic, full upper body visible, hands natural and visible, premium detailed painterly realism. "
                 "No words, letters, typography, logos, watermarks. Topic: "+topic)
+          if not ref_path.exists():
               url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
               rr=requests.post(url,headers={"Authorization":"Bearer "+cf_token},json={"prompt":ref_prompt,"steps":4},timeout=300)
               if not rr.ok: raise RuntimeError(f"Reference image failed HTTP {rr.status_code}: {rr.text[:1000]}")
