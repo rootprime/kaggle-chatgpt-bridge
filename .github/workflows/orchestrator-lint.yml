@@ -10,6 +10,7 @@ on:
       - 'scripts/research_brief.py'
       - 'scripts/asset_provenance.py'
       - 'scripts/visual_qc.py'
+      - 'scripts/evaluation_ledger.py'
   workflow_dispatch:
 
 permissions:
@@ -88,6 +89,15 @@ jobs:
           assert "visual_qc.py" in package_text
           assert "visual_qc_contact_sheet.jpg" in production_text
           assert "visual_qc_report.json" in package_text
+          evaluation_path=Path("scripts/evaluation_ledger.py")
+          evaluation_source=evaluation_path.read_text(encoding="utf-8")
+          compile(evaluation_source,str(evaluation_path),"exec")
+          assert "evaluation_ledger.py" in production_text
+          assert "evaluation_history.jsonl" in production_text
+          assert "automatic_prompt_mutation" in evaluation_source
+          assert "research_source_count" in evaluation_source
+          assert "visual_warning_count" in evaluation_source
+          assert "provenance_unresolved_item_count" in evaluation_source
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
@@ -131,4 +141,26 @@ jobs:
           assert report["videos"] and report["videos"][0]["sample_count"] >= 15
           assert Path("/tmp/visual-qc-sheet.jpg").is_file()
           print("PASS: visual QC samples the fixture video and creates a contact sheet.")
+          PY
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              (root/"production_report.json").write_text(json.dumps({
+                  "topic":"evaluation test","status":"TEST",
+                  "shot_records":[{"shot":1,"provider":"Local FFmpeg motion-graphic fallback","prompt_sha256":"a"*64}]
+              }))
+              (root/"research_brief.json").write_text(json.dumps({"status":"TEST","sources":[{"url":"https://example.org"}]}))
+              (root/"asset_provenance.json").write_text(json.dumps({"status":"PROVENANCE_REVIEW_REQUIRED","unresolved_item_count":2}))
+              (root/"visual_qc_report.json").write_text(json.dumps({"status":"VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","warnings":["possible freeze"]}))
+              (root/"recovery_state.json").write_text(json.dumps({"status":"SHOTS_COMPLETE","provider_retry_count":1,"fallback_mode":"local_motion_graphics"}))
+              (root/"script_plan.json").write_text(json.dumps({"script_prompt_version":"test-v1","script_prompt_sha256":"b"*64}))
+              for run_id in ("fixture-1","fixture-1","fixture-2"):
+                  subprocess.run([sys.executable,"scripts/evaluation_ledger.py","--root",str(root),"--run-id",run_id],check=True)
+              history=[json.loads(x) for x in (root/"evaluation_history.jsonl").read_text().splitlines()]
+              assert len(history)==2, "same-run retries must be idempotent"
+              areas={x["area"] for x in json.loads((root/"improvement_candidates.json").read_text())["candidates"]}
+              assert {"provider_reliability","visual_quality","asset_provenance","research_coverage"} <= areas
+          print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
           PY
