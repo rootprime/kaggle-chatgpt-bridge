@@ -61,12 +61,12 @@ jobs:
               raw=raw[len("[LTX25 MULTISHOT]"):].strip().lstrip(":").strip()
           if raw.startswith("RUN_LTX25:"):
               raw=raw[len("RUN_LTX25:"):].strip()
-          raw=re.split(r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)|launch\\s+production|extended\\s+queue\\s+attempt|research-grounded\\s+six-shot\\s+production|cinematic\\s+regeneration(?:\\s+retry)?).*$",raw,flags=re.I,maxsplit=1)[0]
+          raw=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)|launch\s+production|extended\s+queue\s+attempt|research-grounded\s+six-shot\s+production|cinematic\s+regeneration(?:\s+retry)?).*$",raw,flags=re.I,maxsplit=1)[0]
           topic=" ".join(raw.split())
           if not topic:
               raise SystemExit("No topic supplied after normalization.")
           with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-              env.write("TOPIC="+topic+"\\n")
+              env.write("TOPIC="+topic+"\n")
           print("Normalized production topic:",topic)
           print("Force regeneration:",os.environ.get("FORCE_REGENERATE","false"))
           PY
