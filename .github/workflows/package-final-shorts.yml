@@ -19,9 +19,9 @@ on:
         default: "46866736779"
         type: string
       short02_polished_run_id:
-        description: "Run ID containing short02-polished-final"
-        required: true
-        default: "46866014037"
+        description: "Optional run ID containing short02-polished-final; leave blank to package final_short.mp4 from the source production run"
+        required: false
+        default: ""
         type: string
       short01_source_run_id:
         description: "Run ID containing final-six-shot-ai-agents-short"
@@ -31,7 +31,7 @@ on:
       short02_source_run_id:
         description: "Run ID containing ltx25-multishot-short"
         required: true
-        default: "46834063585"
+        default: "47094877771"
         type: string
 
 permissions:
@@ -45,19 +45,28 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SHORT01_POLISHED_RUN_ID: ${{ github.event.inputs.short01_polished_run_id || '46866736779' }}
-      SHORT02_POLISHED_RUN_ID: ${{ github.event.inputs.short02_polished_run_id || '46866014037' }}
+      SHORT02_POLISHED_RUN_ID: ${{ github.event.inputs.short02_polished_run_id || '' }}
       SHORT01_SOURCE_RUN_ID: ${{ github.event.inputs.short01_source_run_id || '46763511674' }}
-      SHORT02_SOURCE_RUN_ID: ${{ github.event.inputs.short02_source_run_id || '46834063585' }}
+      SHORT02_SOURCE_RUN_ID: ${{ github.event.inputs.short02_source_run_id || '47094877771' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download polished Short 01
         run: gh run download "$SHORT01_POLISHED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name short01-polished-final --dir short01
       - name: Download polished Short 02
+        if: env.SHORT02_POLISHED_RUN_ID != ''
         run: gh run download "$SHORT02_POLISHED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name short02-polished-final --dir short02
       - name: Download clean Short 01 source footage
         run: gh run download "$SHORT01_SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name final-six-shot-ai-agents-short --dir short01_source
       - name: Download clean Short 02 source footage
         run: gh run download "$SHORT02_SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ltx25-multishot-short --dir short02_source
+      - name: Use production master when no separate Short 02 polish artifact is supplied
+        if: env.SHORT02_POLISHED_RUN_ID == ''
+        run: |
+          set -euo pipefail
+          test -s short02_source/final_short.mp4
+          mkdir -p short02
+          cp short02_source/final_short.mp4 short02/short02_polished.mp4
+          echo "Using the fully assembled production master as Short 02's review master; no separate polish artifact was supplied."
       - name: Create thumbnails and metadata
         run: |
           sudo apt-get update
