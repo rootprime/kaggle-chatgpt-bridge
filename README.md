@@ -28,12 +28,12 @@ Open **Actions → Package Final YouTube Shorts → Run workflow** and provide t
 The packaging workflow:
 - Downloads both polished videos and their source-footage artifacts.
 - Creates thumbnails and draft YouTube metadata.
-- Normalizes both videos to 1080×1920, 30 fps, H.264 video and AAC 48 kHz audio.
+- Normalizes both videos to 1080×1920, 30 fps, H.264 video and AAC 48 kHz audio.\n- Samples final videos at 1 fps, screens for near-black frames, long static/frozen spans and low-detail sections, and creates a contact sheet for human inspection.
 - Enforces a 15–60 second duration, checks that each video and audio stream exists, measures audio levels, and rejects byte-identical Shorts.
 - Writes `production_manifest.json` with source/output SHA-256 hashes and technical QC results.
 - Uploads a review package as `youtube-shorts-publication-package`.
 
-The final files are `short01_final.mp4` and `short02_final.mp4`. This is a technical gate, not a factual, licensing, voice-consent or subjective visual-quality approval. The manifest explicitly leaves those reviews required. Nothing is automatically uploaded to YouTube.
+The final files are `short01_final.mp4` and `short02_final.mp4`. This is a technical gate, not a factual, licensing, voice-consent or subjective visual-quality approval. The manifest explicitly leaves those reviews required. The visual screening is a defect detector, not an aesthetic or character-consistency judge; the contact sheet and full-speed videos still need human review. Nothing is automatically uploaded to YouTube.
 
 ## Reliability rules
 
