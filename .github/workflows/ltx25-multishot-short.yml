@@ -313,6 +313,15 @@ jobs:
                       script_plan["narration"]=script_plan["narration"].rstrip(" .;:")+ ". "+guardrail
                       narration_words=len(script_plan["narration"].split())
                       print(f"Applied bounded narration-length repair ({narration_words} words).",flush=True)
+              # A model may still undershoot the minimum by one or two words after
+              # the topic-specific repairs. Add a short neutral close rather than
+              # aborting an otherwise valid, research-grounded script.
+              if narration_words<40:
+                  final_close="Measure outcomes before expanding further."
+                  if narration_words+len(final_close.split())<=58:
+                      script_plan["narration"]=script_plan["narration"].rstrip(" .;:")+ ". "+final_close
+                      narration_words=len(script_plan["narration"].split())
+                      print(f"Applied final minimum-length repair ({narration_words} words).",flush=True)
           if not (40<=narration_words<=58):
               raise RuntimeError(f"Script narration must fit a 24-second Short (40-58 words); got {narration_words}.")
           # Topic binding prevents an old script from being reused for a different request.
