@@ -59,6 +59,16 @@ def build_record(root: Path, run_id: str) -> dict:
     unresolved = provenance.get("unresolved_item_count")
     if unresolved is None:
         unresolved = sum(len(x.get("unresolved_items", [])) for x in provenance.get("sources", []) if isinstance(x, dict))
+    provenance_sources = provenance.get("sources", [])
+    voice_assets = [
+        asset
+        for source in provenance_sources if isinstance(source, dict)
+        for asset in source.get("assets", []) if isinstance(asset, dict)
+        if asset.get("asset_type") == "narration_audio"
+    ]
+    voice_providers = sorted({str(x.get("provider_or_origin", "UNKNOWN")) for x in voice_assets})
+    voice_models = sorted({str(x.get("model_or_method", "UNKNOWN")) for x in voice_assets})
+    voice_rights = sorted({str(x.get("license_review_status", "UNVERIFIED")) for x in voice_assets})
     visual_warnings = visual.get("warnings", [])
     if not isinstance(visual_warnings, list):
         visual_warnings = []
@@ -91,6 +101,11 @@ def build_record(root: Path, run_id: str) -> dict:
         "visual_warnings": visual_warnings[:20],
         "provenance_status": provenance.get("status", "MISSING"),
         "provenance_unresolved_item_count": unresolved,
+        "voice_asset_count": len(voice_assets),
+        "voice_providers": voice_providers,
+        "voice_models": voice_models,
+        "voice_rights_status": voice_rights,
+        "voice_publication_clearance": bool(voice_assets) and all(x in ("APPROVED", "VERIFIED") for x in voice_rights),
         "final_video_sha256": output_hash,
         "human_review_required": True,
         "publication_approval": False,
@@ -122,6 +137,14 @@ def make_candidates(history: list[dict]) -> list[dict]:
             "priority": "high",
             "evidence": "Visual screening warnings occurred in at least two of the last five runs.",
             "experiment": "Inspect the flagged contact sheets, identify recurring scene defects, then A/B-test one storyboard or motion-prompt change against the fixed benchmark.",
+            "approval_required": True,
+        })
+    if sum(bool(x.get("voice_asset_count", 0)) and not x.get("voice_publication_clearance", False) for x in recent) >= 2:
+        candidates.append({
+            "area": "voice_integration_and_rights",
+            "priority": "high",
+            "evidence": "Narration assets were present but did not have verified publication clearance in multiple recent runs.",
+            "experiment": "Connect the approved voice-conversion output to the production mix, record exact provider/model/source hashes, and require rights evidence before packaging.",
             "approval_required": True,
         })
     if sum(int(x.get("provenance_unresolved_item_count", 0) or 0) > 0 for x in recent) >= 2:
