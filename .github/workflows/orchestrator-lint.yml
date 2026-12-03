@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/orchestrator-lint.yml'
       - '.github/workflows/ltx25-multishot-short.yml'
+      - '.github/workflows/package-final-shorts.yml'
+      - 'scripts/final_video_qc.py'
   workflow_dispatch:
 
 permissions:
@@ -15,36 +17,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate workflow YAML and embedded Python
+      - name: Validate workflow YAML, embedded Python and final QC script
         run: |
           python -m pip install --quiet pyyaml
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
-          workflow_path=Path(".github/workflows/ltx25-multishot-short.yml")
-          data=yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-          assert isinstance(data,dict) and isinstance(data.get("jobs"),dict), "Workflow YAML structure invalid"
-          steps=data["jobs"]["produce-multishot"]["steps"]
+
+          production_path=Path(".github/workflows/ltx25-multishot-short.yml")
+          production=yaml.safe_load(production_path.read_text(encoding="utf-8"))
+          assert isinstance(production,dict) and isinstance(production.get("jobs"),dict), "Production workflow YAML structure invalid"
+          steps=production["jobs"]["produce-multishot"]["steps"]
           checked=0
           for step in steps:
             run=step.get("run","")
-            marker="python - <<'PY'\n"
+            marker="python - <<'PY'\\n"
             pos=0
             while True:
               begin=run.find(marker,pos)
               if begin<0: break
               body_start=begin+len(marker)
-              close=re.search(r"\n[ \t]*PY(?:\r?\n|$)",run[body_start:])
+              close=re.search(r"\\n[ \\t]*PY(?:\\r?\\n|$)",run[body_start:])
               if close:
                 source=run[body_start:body_start+close.start()]
                 pos=body_start+close.end()
               else:
                 source=run[body_start:]
                 pos=len(run)
-              compile(textwrap.dedent(source),f"{workflow_path}:{step.get('name','step')}","exec")
+              compile(textwrap.dedent(source),f"{production_path}:{step.get('name','step')}","exec")
               checked+=1
-          assert checked>=2, f"Expected to compile both embedded Python scripts; found {checked}"
+          assert checked>=2, f"Expected to compile both embedded production Python scripts; found {checked}"
+
+          package_path=Path(".github/workflows/package-final-shorts.yml")
+          package_text=package_path.read_text(encoding="utf-8")
+          package=yaml.safe_load(package_text)
+          assert isinstance(package,dict) and isinstance(package.get("jobs"),dict), "Packaging workflow YAML structure invalid"
+          assert "workflow_dispatch" in package_text, "Packaging workflow must support explicit run-ID inputs"
+          assert "python3 scripts/final_video_qc.py" in package_text, "Final video QC gate is not wired into packaging"
+
+          qc_path=Path("scripts/final_video_qc.py")
+          compile(qc_path.read_text(encoding="utf-8"),str(qc_path),"exec")
+          assert "1080x1920" in qc_path.read_text(encoding="utf-8")
+          assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_path.read_text(encoding="utf-8")
+
           issue_template=yaml.safe_load(Path(".github/ISSUE_TEMPLATE/short-production.yml").read_text(encoding="utf-8"))
           assert issue_template.get("title","").startswith("[LTX25 MULTISHOT]")
-          print(f"PASS: workflow YAML parsed; {checked} embedded Python scripts compile; topic intake template parsed.")
+          print(f"PASS: production YAML parsed; {checked} embedded Python scripts compile; packaging workflow parsed; final QC gate is wired and compiles; issue template parsed.")
           PY
