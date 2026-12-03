@@ -48,7 +48,7 @@ def wikipedia_sources(topic: str) -> list[dict]:
             extract = clean(entry.get("extract", ""))
             if len(extract) >= 100:
                 found.append({
-                    "publisher": "Wikipedia",
+                    "discovery_provider": "Wikipedia",\n                    "publisher": "Wikipedia",
                     "title": entry.get("title", title),
                     "url": entry.get("fullurl") or "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_")),
                     "source_type": "tertiary_discovery",
@@ -78,7 +78,7 @@ def crossref_sources(topic: str) -> list[dict]:
             if name:
                 authors.append(name)
         found.append({
-            "publisher": clean((item.get("container-title") or ["Crossref record"])[0], 180),
+            "discovery_provider": "Crossref",\n            "publisher": clean((item.get("container-title") or ["Crossref record"])[0], 180),
             "title": title, "url": item.get("URL") or f"https://doi.org/{doi}",
             "doi": doi, "year": year, "authors": authors,
             "source_type": "scholarly_metadata",
@@ -107,7 +107,7 @@ def arxiv_sources(topic: str) -> list[dict]:
                      if x.attrib.get("rel") == "alternate"), "")
         if title and link:
             found.append({
-                "publisher": "arXiv", "title": title, "url": link,
+                "discovery_provider": "arXiv", "publisher": "arXiv", "title": title, "url": link,
                 "published": entry.findtext("a:published", default="", namespaces=ns)[:10],
                 "source_type": "preprint",
                 "excerpt": abstract,
