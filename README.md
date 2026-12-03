@@ -58,3 +58,4 @@ The final files are `short01_final.mp4` and `short02_final.mp4`. This is a techn
 ## Production artifacts
 
 The production workflow uploads the MP4, source shots, character reference, narration, script plan, YouTube title/description/hashtag draft, voice track, score, topic identity, production report, and sampled frames. The final packaging workflow adds normalized MP4s, thumbnails, draft metadata and the production manifest.
+\n\nVisual QC uses sampled-frame OCR to block repeated text-heavy slide/card layouts, alongside black-frame, freeze and low-detail checks. OCR remains heuristic and human review is mandatory.\n
