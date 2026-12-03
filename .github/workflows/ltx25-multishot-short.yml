@@ -472,6 +472,7 @@ jobs:
                           reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
                           print(f"LTX {reason}; switching this and remaining shots to the free local motion-graphic fallback.",flush=True)
                           use_local_fallback=True
+                          save_recovery_state("FALLBACK_ACTIVE",blocked_at_shot=idx,error=message)
                           result=generate_local_fallback_shot(motion,previous,idx)
                           shot_provider="Local FFmpeg motion-graphic fallback"
                           break
