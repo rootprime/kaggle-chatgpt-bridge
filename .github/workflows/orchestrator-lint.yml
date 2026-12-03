@@ -109,6 +109,7 @@ jobs:
           assert "script_quality_gate.py" in production_text
           assert "script_quality_report.json" in production_text
           assert "Normalize requested topic before research and checkpoint lookup" in production_text
+          assert "verb-led action phrase" in production_text
           assert "FORCE_REGENERATE" in production_text
           assert "if not force_regenerate" in production_text
           review_path=Path("scripts/create_human_review_checklist.py")
