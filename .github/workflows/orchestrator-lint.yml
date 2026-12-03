@@ -6,7 +6,7 @@ on:
       - '.github/workflows/orchestrator-lint.yml'
       - '.github/workflows/ltx25-multishot-short.yml'
       - '.github/workflows/package-final-shorts.yml'
-      - 'scripts/final_video_qc.py'
+      - 'scripts/final_video_qc.py'\n      - 'scripts/research_brief.py'
   workflow_dispatch:
 
 permissions:
@@ -58,10 +58,20 @@ jobs:
           qc_path=Path("scripts/final_video_qc.py")
           qc_source=qc_path.read_text(encoding="utf-8")
           compile(qc_source,str(qc_path),"exec")
+
+          research_path=Path("scripts/research_brief.py")
+          research_source=research_path.read_text(encoding="utf-8")
+          compile(research_source,str(research_path),"exec")
+          assert "RESEARCH_DISCOVERY_COMPLETE_HUMAN_FACT_CHECK_REQUIRED" in research_source
+          assert "Crossref" in research_source and "arxiv" in research_source
+          assert "human_fact_check_required" in research_source
+          production_text=production_path.read_text(encoding="utf-8")
+          assert "Research the exact topic before script generation" in production_text
+          assert "research_brief.json" in production_text
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
           issue_template=yaml.safe_load(Path(".github/ISSUE_TEMPLATE/short-production.yml").read_text(encoding="utf-8"))
           assert issue_template.get("title","").startswith("[LTX25 MULTISHOT]")
-          print(f"PASS: production YAML parsed; {checked} embedded Python scripts compile; packaging workflow parsed; final QC gate is wired and compiles; issue template parsed.")
+          print(f"PASS: production YAML parsed; {checked} embedded Python scripts compile; packaging workflow parsed; final QC gate is wired and compiles; research discovery gate compiles and is wired; issue template parsed.")
           PY
