@@ -130,7 +130,7 @@ def main() -> int:
     }
     output = Path(args.output) if args.output else roots[0] / "asset_provenance.json"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps({
         "status": result["status"], "sources": len(manifests),
         "assets": sum(len(x["assets"]) for x in manifests),
