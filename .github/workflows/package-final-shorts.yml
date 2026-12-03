@@ -1,32 +1,55 @@
 name: Package Final YouTube Shorts
+
 on:
   issues:
     types: [opened]
+  workflow_dispatch:
+    inputs:
+      short01_polished_run_id:
+        description: "Run ID containing short01-polished-final"
+        required: true
+        default: "46866736779"
+        type: string
+      short02_polished_run_id:
+        description: "Run ID containing short02-polished-final"
+        required: true
+        default: "46866014037"
+        type: string
+      short01_source_run_id:
+        description: "Run ID containing final-six-shot-ai-agents-short"
+        required: true
+        default: "46763511674"
+        type: string
+      short02_source_run_id:
+        description: "Run ID containing ltx25-multishot-short"
+        required: true
+        default: "46834063585"
+        type: string
+
 permissions:
   contents: read
   actions: read
+
 jobs:
   package:
-    if: startsWith(github.event.issue.title, '[PACKAGE FINAL SHORTS]')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[PACKAGE FINAL SHORTS]'))
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHORT01_POLISHED_RUN_ID: ${{ github.event.inputs.short01_polished_run_id || '46866736779' }}
+      SHORT02_POLISHED_RUN_ID: ${{ github.event.inputs.short02_polished_run_id || '46866014037' }}
+      SHORT01_SOURCE_RUN_ID: ${{ github.event.inputs.short01_source_run_id || '46763511674' }}
+      SHORT02_SOURCE_RUN_ID: ${{ github.event.inputs.short02_source_run_id || '46834063585' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download polished Short 01
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 46866736779 --repo ${{ github.repository }} --name short01-polished-final --dir short01
+        run: gh run download "$SHORT01_POLISHED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name short01-polished-final --dir short01
       - name: Download polished Short 02
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 46866014037 --repo ${{ github.repository }} --name short02-polished-final --dir short02
+        run: gh run download "$SHORT02_POLISHED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name short02-polished-final --dir short02
       - name: Download clean Short 01 source footage
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 46763511674 --repo ${{ github.repository }} --name final-six-shot-ai-agents-short --dir short01_source
+        run: gh run download "$SHORT01_SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name final-six-shot-ai-agents-short --dir short01_source
       - name: Download clean Short 02 source footage
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 46834063585 --repo ${{ github.repository }} --name ltx25-multishot-short --dir short02_source
+        run: gh run download "$SHORT02_SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ltx25-multishot-short --dir short02_source
       - name: Create thumbnails and metadata
         run: |
           sudo apt-get update
@@ -35,7 +58,9 @@ jobs:
           python3 scripts/package_shorts.py
           cp short01/short01_polished.mp4 package/
           cp short02/short02_polished.mp4 package/
-      - name: Upload final publication package
+      - name: Normalize and validate both final Shorts
+        run: python3 scripts/final_video_qc.py
+      - name: Upload final review package
         uses: actions/upload-artifact@v4
         with:
           name: youtube-shorts-publication-package
