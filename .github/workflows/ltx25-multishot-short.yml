@@ -674,8 +674,10 @@ jobs:
             "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
             check=True)
           visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
-          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with free local FFmpeg motion-graphic fallback",
-            "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
+          actual_providers=sorted({str(x.get("provider","UNKNOWN")) for x in generation_records})
+          model_label=" + ".join(actual_providers) if actual_providers else "UNKNOWN"
+          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":model_label,
+            "providers":actual_providers,"shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
             "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
             "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
