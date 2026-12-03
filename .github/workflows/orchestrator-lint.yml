@@ -82,6 +82,9 @@ jobs:
           compile(provenance_source,str(provenance_path),"exec")
           assert "license_review_status" in provenance_source
           assert "PROVENANCE_REVIEW_REQUIRED" in provenance_source
+          assert "Provider, model and prompt hash captured" in provenance_source
+          assert "Restored checkpoint lacks complete provider/model/prompt provenance" in provenance_source
+          assert "actual_providers" in production_text
           assert "Build asset provenance manifest" in production_text
           package_text=package_path.read_text(encoding="utf-8")
           assert "scripts/asset_provenance.py" in package_text
