@@ -225,6 +225,7 @@ jobs:
                 "Research brief: " + json.dumps(research_sources) + "\nExact topic: " + topic
               )
               model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+              (Path("output")/"script_prompt.txt").write_text(plan_prompt,encoding="utf-8")
               ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
               ai_response=requests.post(ai_url,
                 headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
@@ -272,6 +273,10 @@ jobs:
           script_plan["research_sources"]=research_sources
           script_plan["research_brief_sha256"]=research_brief.get("content_sha256")
           script_plan["research_version"]=4
+          script_plan["script_prompt_version"]="research-grounded-short-v4"
+          prompt_file=Path("output")/"script_prompt.txt"
+          if not script_plan.get("script_prompt_sha256") and prompt_file.exists():
+              script_plan["script_prompt_sha256"]=hashlib.sha256(prompt_file.read_bytes()).hexdigest()
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
@@ -626,6 +631,9 @@ jobs:
       - name: Build asset provenance manifest
         if: always()
         run: python scripts/asset_provenance.py --root output
+      - name: Update persistent evaluation memory
+        if: always()
+        run: python scripts/evaluation_ledger.py --root output --run-id "$CURRENT_RUN_ID"
       - name: Upload finished Short and quality evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -647,6 +655,10 @@ jobs:
             output/asset_generation_metadata.json
             output/asset_provenance.json
             output/recovery_state.json
+            output/evaluation_history.jsonl
+            output/evaluation_record.json
+            output/improvement_candidates.json
+            output/script_prompt.txt
             output/visual_qc_report.json
             output/visual_qc_contact_sheet.jpg
             output/topic.txt
