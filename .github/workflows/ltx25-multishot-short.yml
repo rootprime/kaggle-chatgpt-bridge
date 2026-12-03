@@ -264,6 +264,8 @@ jobs:
                 "If the brief does not support a precise claim, omit that claim. "
                 "Narration must be 45-58 words, conversational and coherent as a standalone explanation. "
                 "Scenes must be an array of exactly 6 objects, each with beat and visual strings. "
+                "Each beat must be a concise 2-6 word verb-led action phrase, not a one-word heading or category label. "
+                "Across the six beats, show a clear beginning, explanation, comparison, practical consequence and conclusion. "
                 "Each visual must describe a distinct cinematic action that can be animated in one continuous 4-second shot. "
                 "Keep the same male founder in a dark navy three-piece suit, white shirt and black tie in every scene, matching the approved character reference. "
                 "Show the founder clearly in every scene; do not replace him with abstract diagrams or text-only cards. "
