@@ -179,7 +179,6 @@ def main() -> int:
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(brief, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-", encoding="utf-8")
     print(json.dumps({
         "status": brief["status"], "topic": topic,
         "source_count": brief["source_count"],
