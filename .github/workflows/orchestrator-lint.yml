@@ -103,6 +103,8 @@ jobs:
           assert "research_source_count" in evaluation_source
           assert "visual_warning_count" in evaluation_source
           assert "provenance_unresolved_item_count" in evaluation_source
+          assert "voice_publication_clearance" in evaluation_source
+          assert "voice_integration_and_rights" in evaluation_source
           script_gate_path=Path("scripts/script_quality_gate.py")
           script_gate_source=script_gate_path.read_text(encoding="utf-8")
           compile(script_gate_source,str(script_gate_path),"exec")
@@ -208,7 +210,7 @@ jobs:
                   "shot_records":[{"shot":1,"provider":"Local FFmpeg motion-graphic fallback","prompt_sha256":"a"*64}]
               }))
               (root/"research_brief.json").write_text(json.dumps({"status":"TEST","sources":[{"url":"https://example.org"}]}))
-              (root/"asset_provenance.json").write_text(json.dumps({"status":"PROVENANCE_REVIEW_REQUIRED","unresolved_item_count":2}))
+              (root/"asset_provenance.json").write_text(json.dumps({"status":"PROVENANCE_REVIEW_REQUIRED","unresolved_item_count":2,"sources":[{"assets":[{"asset_type":"narration_audio","provider_or_origin":"Legacy Microsoft Edge TTS","model_or_method":"en-US-GuyNeural","license_review_status":"EXCLUDED_PENDING_VOICE_INTEGRATION"}]}]}))
               (root/"visual_qc_report.json").write_text(json.dumps({"status":"VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","warnings":["possible freeze"]}))
               (root/"recovery_state.json").write_text(json.dumps({"status":"SHOTS_COMPLETE","provider_retry_count":1,"fallback_mode":"local_motion_graphics"}))
               (root/"script_plan.json").write_text(json.dumps({"script_prompt_version":"test-v1","script_prompt_sha256":"b"*64}))
@@ -217,7 +219,10 @@ jobs:
               history=[json.loads(x) for x in (root/"evaluation_history.jsonl").read_text().splitlines()]
               assert len(history)==2, "same-run retries must be idempotent"
               areas={x["area"] for x in json.loads((root/"improvement_candidates.json").read_text())["candidates"]}
-              assert {"provider_reliability","visual_quality","asset_provenance","research_coverage"} <= areas
+              assert {"provider_reliability","visual_quality","asset_provenance","research_coverage","voice_integration_and_rights"} <= areas
+              record=json.loads((root/"evaluation_record.json").read_text())
+              assert record["voice_providers"] == ["Legacy Microsoft Edge TTS"]
+              assert record["voice_publication_clearance"] is False
           print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
           PY
           python - <<'PY'
