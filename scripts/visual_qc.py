@@ -6,6 +6,8 @@ import argparse
 import json
 import subprocess
 import tempfile
+import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,16 +15,32 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 
-def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image], float]:
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(video)
-    ], text=True)
-    duration = float(probe.strip())
+def ffmpeg_executable() -> str:
+    binary = shutil.which("ffmpeg")
+    if binary:
+        return binary
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError as exc:
+        raise RuntimeError("FFmpeg is required; install the system ffmpeg package or imageio-ffmpeg.") from exc
+
+
+def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image], float, int]:
+    ffmpeg = ffmpeg_executable()
+    probe = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(video), "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"],
+        text=True, capture_output=True, check=False
+    )
+    match = re.search(r"Duration: (\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", probe.stderr)
+    if not match:
+        raise RuntimeError(f"Could not read video duration for {video}: {probe.stderr[-800:]}")
+    hours, minutes, seconds = match.groups()
+    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     frames_dir = work / video.stem
     frames_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run([
-        "ffmpeg", "-y", "-v", "error", "-i", str(video),
+        ffmpeg, "-y", "-v", "error", "-i", str(video),
         "-vf", "fps=1,scale=360:-2", "-q:v", "4", str(frames_dir / "frame_%04d.jpg")
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     paths = sorted(frames_dir.glob("frame_*.jpg"))
