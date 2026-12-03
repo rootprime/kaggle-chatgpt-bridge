@@ -46,8 +46,8 @@ jobs:
       - name: Install production dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy edge-tts
+          sudo apt-get install -y ffmpeg tesseract-ocr
+          python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy edge-tts pytesseract
 
       - name: Restore latest completed checkpoint
         run: |
