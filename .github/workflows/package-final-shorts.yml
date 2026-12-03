@@ -6,6 +6,7 @@ on:
       - '.github/workflows/package-final-shorts.yml'
       - 'scripts/final_video_qc.py'
       - 'scripts/package_shorts.py'
+      - 'scripts/asset_provenance.py'
   issues:
     types: [opened]
   workflow_dispatch:
@@ -61,6 +62,7 @@ jobs:
           sudo apt-get install -y ffmpeg
           python3 -m pip install --user Pillow
           python3 scripts/package_shorts.py
+          python3 scripts/asset_provenance.py --root short01_source --root short02_source --output package/asset_provenance_review.json
           cp short01/short01_polished.mp4 package/
           cp short02/short02_polished.mp4 package/
       - name: Normalize and validate both final Shorts
