@@ -108,6 +108,9 @@ jobs:
           compile(script_gate_source,str(script_gate_path),"exec")
           assert "script_quality_gate.py" in production_text
           assert "script_quality_report.json" in production_text
+          assert "Normalize requested topic before research and checkpoint lookup" in production_text
+          assert "FORCE_REGENERATE" in production_text
+          assert "if not force_regenerate" in production_text
           review_path=Path("scripts/create_human_review_checklist.py")
           review_source=review_path.read_text(encoding="utf-8")
           compile(review_source,str(review_path),"exec")
