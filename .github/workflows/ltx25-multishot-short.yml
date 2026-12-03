@@ -72,6 +72,8 @@ jobs:
           candidates=[]
           latest_aux=None
           latest_aux_time=""
+          latest_evaluation=None
+          latest_evaluation_time=""
           for run in runs.json().get("workflow_runs",[]):
               if str(run["id"])==current or run.get("status")!="completed": continue
               arts=requests.get(f"{base}/actions/runs/{run['id']}/artifacts?per_page=100",headers=headers,timeout=30)
@@ -96,6 +98,10 @@ jobs:
                               else:
                                   break
                           created=run.get("created_at","")
+                          evaluation_member=next((n for n in names if n.endswith("evaluation_history.jsonl")),None)
+                          if evaluation_member and created>=latest_evaluation_time:
+                              latest_evaluation=(archive,names)
+                              latest_evaluation_time=created
                           report_member=next((n for n in names if n.endswith("production_report.json")),None)
                           report=None
                           if report_member:
@@ -123,6 +129,15 @@ jobs:
                               target=os.path.join("output",os.path.basename(member))
                               with open(target,"wb") as handle: handle.write(z.read(member))
                   print("Applied the newest provider cooldown metadata without replacing the better shot checkpoint.")
+              if latest_evaluation:
+                  evaluation_archive,evaluation_names=latest_evaluation
+                  with zipfile.ZipFile(io.BytesIO(evaluation_archive)) as z:
+                      for member in evaluation_names:
+                          basename=os.path.basename(member)
+                          if basename in ("evaluation_history.jsonl","evaluation_record.json","improvement_candidates.json"):
+                              with open(os.path.join("output",basename),"wb") as handle:
+                                  handle.write(z.read(member))
+                  print("Restored the newest cross-run evaluation memory independently of the selected best shot checkpoint.")
               report_path="output/production_report.json"
               if os.path.exists(report_path):
                   try:
