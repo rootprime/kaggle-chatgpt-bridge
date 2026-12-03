@@ -1,12 +1,12 @@
 # AI Short Production Orchestrator
 
-This repository contains a checkpointed production pipeline for vertical anime-style YouTube Shorts.
+This repository contains a checkpointed production pipeline for vertical anime-style YouTube Shorts, plus a separate packaging workflow for two independent Shorts.
 
 ## The Architect voice direction
 
-The new presenter voice direction is human-performance voice conversion, not TTS. A real, authorized speaker must record each narration; a conversion model may change vocal identity while preserving the performance. The voice source is currently undecided, so no recording or voice model is configured yet.
+The selected direction is human-performance voice conversion, not TTS. Every narration must originate from a real human performance, with explicit permission for recording, conversion, storage and intended publication. A conversion model may change vocal identity while preserving the performance.
 
-See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the target voice, consent and privacy requirements, candidate components, QC gates, lip-sync order, and implementation steps. The existing LTX workflow still contains a legacy `edge-tts` narration step and is not compliant with this new direction. Do not use its TTS output as The Architect's voice; replace that stage and implement a fail-closed human-recording gate before production.
+See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the target voice, consent and privacy requirements, candidate components, QC gates, lip-sync order, and implementation steps. The voice-preparation workflow is currently maintained separately; secure transfer, authorized conversion and the final voice approval gate are not yet integrated into this production workflow. The existing LTX workflow still contains a legacy `edge-tts` narration step and is not compliant with the selected voice direction. Do not use its TTS output as The Architect's voice.
 
 ## Submit a topic
 
@@ -21,6 +21,20 @@ See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the tar
 
 Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → Run workflow** and enter a topic in the `topic` field.
 
+## Package two final Shorts
+
+Open **Actions → Package Final YouTube Shorts → Run workflow** and provide the four source run IDs. The defaults retain the existing two-video package inputs; replace them when packaging newer production runs. The issue-triggered `[PACKAGE FINAL SHORTS]` route remains available for the default inputs.
+
+The packaging workflow:
+- Downloads both polished videos and their source-footage artifacts.
+- Creates thumbnails and draft YouTube metadata.
+- Normalizes both videos to 1080×1920, 30 fps, H.264 video and AAC 48 kHz audio.
+- Enforces a 15–60 second duration, checks that each video and audio stream exists, measures audio levels, and rejects byte-identical Shorts.
+- Writes `production_manifest.json` with source/output SHA-256 hashes and technical QC results.
+- Uploads a review package as `youtube-shorts-publication-package`.
+
+The final files are `short01_final.mp4` and `short02_final.mp4`. This is a technical gate, not a factual, licensing, voice-consent or subjective visual-quality approval. The manifest explicitly leaves those reviews required. Nothing is automatically uploaded to YouTube.
+
 ## Reliability rules
 
 - Each checkpoint artifact carries its exact topic in `topic.txt`.
@@ -33,13 +47,13 @@ Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → 
 ## Current limitations
 
 - Scriptwriting uses Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. It generates a hook, narration, title/description/hashtags and six scene directions. It does not independently research or fact-check claims yet.
-- LTX-2.5 public ZeroGPU has a daily fair-use quota. The workflow now includes an Agnes Video 2.5 Flash fallback when that quota is exhausted; the fallback has a successful 4.48-second 720×1280 H.264/AAC probe, but the complete six-scene hybrid fallback has not yet passed end-to-end validation.
+- LTX-2.5 public ZeroGPU has a daily fair-use quota. The workflow includes an Agnes Video 2.5 Flash fallback when that quota is exhausted; the fallback has a successful 4.48-second 720×1280 H.264/AAC probe, but the complete six-scene hybrid fallback has not yet passed end-to-end validation.
 - Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. Queue retries are bounded; congestion is recorded as `WAITING_FOR_QUOTA`, never as successful production. A six-hour scheduled cooldown avoids repeatedly burning runners.
 - VideoGen produced a 24-second vertical reference export, but its account page says production API access requires a paid plan. It is not a required backend, and no upgrade is assumed.
 - The same adult male host character is retained across scenes. LTX conditions each shot on the previous final frame. The Agnes fallback uses keyframe conditioning through Cloudinary when its credentials are available; generation can still introduce facial or stylistic drift.
-- Metadata validation and sampled-frame capture are automated. Human visual review is still required before calling an output publish-ready.
-- YouTube upload and scheduling are not connected yet.
+- Human visual review, content fact-checking, asset-license/attribution review and voice approval remain required.
+- YouTube upload and scheduling are not connected.
 
 ## Production artifacts
 
-The workflow uploads the MP4, source shots, character reference, narration, script plan, YouTube title/description/hashtag draft, voice track, score, topic identity, production report, and sampled frames.
+The production workflow uploads the MP4, source shots, character reference, narration, script plan, YouTube title/description/hashtag draft, voice track, score, topic identity, production report, and sampled frames. The final packaging workflow adds normalized MP4s, thumbnails, draft metadata and the production manifest.
