@@ -61,8 +61,8 @@ jobs:
       - name: Create thumbnails and metadata
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          python3 -m pip install --user Pillow numpy
+          sudo apt-get install -y ffmpeg tesseract-ocr
+          python3 -m pip install --user Pillow numpy pytesseract
           python3 scripts/package_shorts.py
           python3 scripts/asset_provenance.py --root short01_source --root short02_source --output package/asset_provenance_review.json
           cp short01/short01_polished.mp4 package/

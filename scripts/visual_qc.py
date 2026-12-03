@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+import pytesseract
+from pytesseract import Output
 
 
 def ffmpeg_executable() -> str:
@@ -76,6 +78,40 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
         else:
             freeze_run = 0
         longest_freeze_run = max(longest_freeze_run, freeze_run)
+        ocr = pytesseract.image_to_data(image, output_type=Output.DICT, config="--psm 6")
+        recognized = []
+        for word, confidence, x, y, width, height in zip(
+            ocr.get("text", []), ocr.get("conf", []), ocr.get("left", []),
+            ocr.get("top", []), ocr.get("width", []), ocr.get("height", [])
+        ):
+            word = str(word).strip()
+            try:
+                confidence = float(confidence)
+            except (TypeError, ValueError):
+                continue
+            if word and confidence >= 50 and width > 0 and height > 0:
+                recognized.append((word, int(x), int(y), int(width), int(height)))
+        if recognized:
+            x0 = min(item[1] for item in recognized)
+            y0 = min(item[2] for item in recognized)
+            x1 = max(item[1] + item[3] for item in recognized)
+            y1 = max(item[2] + item[4] for item in recognized)
+            text_coverage = sum(item[3] * item[4] for item in recognized) / float(image.width * image.height)
+            text_vertical_span = (y1 - y0) / float(image.height)
+            text_horizontal_span = (x1 - x0) / float(image.width)
+        else:
+            text_coverage = 0.0
+            text_vertical_span = 0.0
+            text_horizontal_span = 0.0
+        text_word_count = len(recognized)
+        # Subtitle lines normally occupy a narrow lower band. A large count of
+        # words spread vertically across the frame is characteristic of slides.
+        dense_text_layout = (
+            text_word_count >= 18
+            and text_vertical_span >= 0.28
+            and text_horizontal_span >= 0.42
+            and text_coverage >= 0.035
+        )
         records.append({
             "time_seconds": index,
             "mean_luma": round(mean_luma, 2),
@@ -83,6 +119,10 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
             "near_black_fraction": round(dark_fraction, 4),
             "mean_abs_diff_from_previous_sample": None if diff is None else round(diff, 3),
             "freeze_run_seconds": freeze_run,
+            "ocr_word_count": text_word_count,
+            "ocr_text_coverage": round(text_coverage, 4),
+            "ocr_vertical_span": round(text_vertical_span, 4),
+            "dense_text_layout": dense_text_layout,
         })
         images.append(image.copy())
         previous = arr
@@ -113,12 +153,19 @@ def main() -> int:
             interior = [x for x in records if 1.5 <= x["time_seconds"] <= duration - 1.5]
             black = [x["time_seconds"] for x in interior if x["mean_luma"] < 8 and x["near_black_fraction"] > 0.92]
             low_detail = [x["time_seconds"] for x in records if x["luma_stddev"] < 8]
+            dense_text = [x["time_seconds"] for x in records if x.get("dense_text_layout")]
+            dense_text_threshold = max(4, int(np.ceil(len(records) * 0.25)))
             if black:
                 warnings.append(f"{video.name}: near-black interior samples at {black}")
             if longest_freeze >= 5:
                 warnings.append(f"{video.name}: possible freeze/static hold lasting at least {longest_freeze} sampled seconds")
             if len(low_detail) >= max(4, len(records) // 3):
                 warnings.append(f"{video.name}: many low-detail/low-contrast samples; inspect for washed-out or empty frames")
+            if len(dense_text) >= dense_text_threshold:
+                hard_errors.append(
+                    f"{video.name}: text-heavy slide/card layout detected in {len(dense_text)}/{len(records)} samples "
+                    f"at seconds {dense_text}; replace with cinematic moving visuals and keep only concise captions."
+                )
             if len(records) < 15:
                 warnings.append(f"{video.name}: only {len(records)} samples; expected a 15-60 second Short")
             all_reports.append({
@@ -129,6 +176,8 @@ def main() -> int:
                 "near_black_interior_seconds": black,
                 "longest_freeze_run_seconds": longest_freeze,
                 "low_detail_sample_seconds": low_detail,
+                "dense_text_slide_sample_seconds": dense_text,
+                "dense_text_slide_sample_count": len(dense_text),
                 "human_review_required": True,
             })
             for index, image in enumerate(images):
@@ -165,8 +214,8 @@ def main() -> int:
         "hard_errors": hard_errors,
         "contact_sheet": str(sheet_path),
         "limitations": [
-            "Frame sampling detects obvious black/frozen/low-detail issues only.",
-            "It does not verify story coherence, character identity, anatomy, subtitle accuracy/readability, factual correctness or licensing.",
+            "Frame sampling and OCR detect obvious black/frozen/low-detail issues and text-heavy slide/card layouts.",
+            "OCR is heuristic: it can miss small text or misread complex imagery. It does not verify story coherence, character identity, anatomy, subtitle accuracy/readability, factual correctness or licensing.",
             "A human must inspect the contact sheet and full-speed videos before approval.",
         ],
     }
