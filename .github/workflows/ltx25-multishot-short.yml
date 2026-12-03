@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -45,7 +45,7 @@ jobs:
       CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || '' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
       FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' }}
 
     steps:
@@ -190,9 +190,6 @@ jobs:
                               if os.path.exists(wait_path): os.remove(wait_path)
                               print("Retry window reached or manually requested: preserving the best shot checkpoint and clearing the old wait marker.")
                   except Exception as exc: print("Could not read prior report:",exc)
-          elif os.environ.get("GITHUB_EVENT_NAME")=="schedule":
-              with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
-              print("No topic-scoped checkpoint exists; scheduled run safely skipped.")
           else:
               print("No checkpoint for this topic; starting a clean production run.")
       - name: Research the exact topic before script generation
