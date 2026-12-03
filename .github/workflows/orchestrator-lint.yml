@@ -9,6 +9,7 @@ on:
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
       - 'scripts/asset_provenance.py'
+      - 'scripts/visual_qc.py'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
-          python -m pip install --quiet pyyaml requests
+          sudo apt-get update\n          sudo apt-get install -y ffmpeg\n          python -m pip install --quiet pyyaml requests pillow numpy
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
@@ -79,6 +80,14 @@ jobs:
           package_text=package_path.read_text(encoding="utf-8")
           assert "scripts/asset_provenance.py" in package_text
           assert "asset_provenance_review.json" in package_text
+          visual_path=Path("scripts/visual_qc.py")
+          visual_source=visual_path.read_text(encoding="utf-8")
+          compile(visual_source,str(visual_path),"exec")
+          assert "VISUAL_SCREENING_PASSED_HUMAN_REVIEW_REQUIRED" in visual_source
+          assert "visual_qc.py" in production_text
+          assert "visual_qc.py" in package_text
+          assert "visual_qc_contact_sheet.jpg" in production_text
+          assert "visual_qc_report.json" in package_text
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
@@ -111,4 +120,14 @@ jobs:
               assert manifest["unresolved_item_count"]>0
               assert all(len(x["sha256"])==64 for x in manifest["sources"][0]["assets"])
           print("PASS: asset provenance manifest hashes media, resolves known model records, and flags unverified rights.")
+          PY
+          ffmpeg -y -v error -f lavfi -i "testsrc2=size=360x640:rate=24:duration=15" -f lavfi -i "sine=frequency=440:duration=15" -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/visual-qc-fixture.mp4
+          python scripts/visual_qc.py --video /tmp/visual-qc-fixture.mp4 --output /tmp/visual-qc-report.json --contact-sheet /tmp/visual-qc-sheet.jpg
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report=json.loads(Path("/tmp/visual-qc-report.json").read_text())
+          assert report["videos"] and report["videos"][0]["sample_count"] >= 15
+          assert Path("/tmp/visual-qc-sheet.jpg").is_file()
+          print("PASS: visual QC samples the fixture video and creates a contact sheet.")
           PY
