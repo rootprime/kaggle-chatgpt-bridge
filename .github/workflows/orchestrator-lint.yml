@@ -13,6 +13,7 @@ on:
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
+      - 'scripts/visual_qc.py'
   workflow_dispatch:
 
 permissions:
@@ -25,7 +26,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
-          python -m pip install --quiet pyyaml requests pillow numpy imageio-ffmpeg
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr
+          python -m pip install --quiet pyyaml requests pillow numpy imageio-ffmpeg pytesseract
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
