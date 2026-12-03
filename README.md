@@ -51,7 +51,7 @@ The final files are `short01_final.mp4` and `short02_final.mp4`. This is a techn
 - Agnes Video 2.5 Flash is currently documented as a limited-time free promotion at 720P, and its shared queue can be congested. Pricing and queue access can change; check the Agnes account console before relying on the promotion. Queue retries are bounded; congestion is recorded as `WAITING_FOR_QUOTA`, never as successful production. A six-hour scheduled cooldown avoids repeatedly burning runners.
 - VideoGen produced a 24-second vertical reference export, but its account page says production API access requires a paid plan. It is not a required backend, and no upgrade is assumed.
 - The same adult male host character is retained across scenes. LTX conditions each shot on the previous final frame. The Agnes fallback uses keyframe conditioning through Cloudinary when its credentials are available; generation can still introduce facial or stylistic drift.
-- Human visual review, content fact-checking, asset-license/attribution review and voice approval remain required.
+- Asset provenance is recorded in `asset_provenance.json` for fresh production runs and `asset_provenance_review.json` in the two-Short package. Unknown restored-checkpoint origins and unverified model terms remain explicit blockers; the manifest does not claim a license or publication approval. Human visual review, content fact-checking, asset-license/attribution review and voice approval remain required.
 - YouTube upload and scheduling are not connected.
 
 ## Production artifacts

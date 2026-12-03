@@ -8,6 +8,7 @@ on:
       - '.github/workflows/package-final-shorts.yml'
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
+      - 'scripts/asset_provenance.py'
   workflow_dispatch:
 
 permissions:
@@ -69,6 +70,15 @@ jobs:
           production_text=production_path.read_text(encoding="utf-8")
           assert "Research the exact topic before script generation" in production_text
           assert "research_brief.json" in production_text
+          provenance_path=Path("scripts/asset_provenance.py")
+          provenance_source=provenance_path.read_text(encoding="utf-8")
+          compile(provenance_source,str(provenance_path),"exec")
+          assert "license_review_status" in provenance_source
+          assert "PROVENANCE_REVIEW_REQUIRED" in provenance_source
+          assert "Build asset provenance manifest" in production_text
+          package_text=package_path.read_text(encoding="utf-8")
+          assert "scripts/asset_provenance.py" in package_text
+          assert "asset_provenance_review.json" in package_text
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
@@ -77,3 +87,28 @@ jobs:
           print(f"PASS: production YAML parsed; {checked} embedded Python scripts compile; packaging workflow parsed; final QC gate is wired and compiles; research discovery gate compiles and is wired; issue template parsed.")
           PY
           python scripts/research_brief.py --topic "artificial intelligence" --output /tmp/research_brief.json
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)/"source"; (root/"shots").mkdir(parents=True)
+              for name in ("character_reference.png","voice.mp3","original_score.wav"):
+                  (root/name).write_bytes(b"fixture-"+name.encode())
+              (root/"shots"/"shot_1.mp4").write_bytes(b"fixture-video")
+              (root/"production_report.json").write_text(json.dumps({
+                  "topic":"provenance test","status":"TEST",
+                  "shot_records":[{"shot":1,"provider":"Test Provider","model":"Test Model","prompt_sha256":"a"*64}]
+              }))
+              (root/"asset_generation_metadata.json").write_text(json.dumps({
+                  "character_reference":{"provider":"Test Image Provider","model":"Test Image Model",
+                    "prompt_sha256":"b"*64,"license_review_status":"UNVERIFIED"}
+              }))
+              out=Path(tmp)/"manifest.json"
+              subprocess.run([sys.executable,"scripts/asset_provenance.py","--root",str(root),"--output",str(out)],check=True)
+              manifest=json.loads(out.read_text())
+              assert manifest["status"]=="PROVENANCE_REVIEW_REQUIRED"
+              assert len(manifest["sources"][0]["assets"])==4
+              assert manifest["unresolved_item_count"]>0
+              assert all(len(x["sha256"])==64 for x in manifest["sources"][0]["assets"])
+          print("PASS: asset provenance manifest hashes media, resolves known model records, and flags unverified rights.")
+          PY

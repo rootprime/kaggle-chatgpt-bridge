@@ -290,10 +290,10 @@ jobs:
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
           ref_path=out/"character_reference.png"
-          if not ref_path.exists():
-              ref_prompt=("Vertical portrait anime feature-film frame. "+character+" Standing in a cinematic technology environment inspired by this topic: "+topic+". "
+          ref_prompt=("Vertical portrait anime feature-film frame. "+character+" Standing in a cinematic technology environment inspired by this topic: "+topic+". "
                 "The environment contains visual elements relevant to the topic, full upper body visible, hands natural and visible, premium detailed painterly realism. "
                 "No words, letters, typography, logos, watermarks. Topic: "+topic)
+          if not ref_path.exists():
               url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
               rr=requests.post(url,headers={"Authorization":"Bearer "+cf_token},json={"prompt":ref_prompt,"steps":4},timeout=300)
               if not rr.ok: raise RuntimeError(f"Reference image failed HTTP {rr.status_code}: {rr.text[:1000]}")
@@ -307,6 +307,17 @@ jobs:
               else:
                   nh=int(w/(2/3)); y=(h-nh)//2; im=im.crop((0,y,w,y+nh))
               im.resize((512,768),Image.Resampling.LANCZOS).save(ref_path)
+          generation_meta_path=out/"asset_generation_metadata.json"
+          if not generation_meta_path.exists():
+              generation_meta={
+                "character_reference":{
+                  "provider":"Cloudflare Workers AI" if ref_path.exists() and 'rr' in locals() else "UNKNOWN_RESTORED_REFERENCE",
+                  "model":"@cf/black-forest-labs/flux-1-schnell" if 'rr' in locals() else None,
+                  "prompt_sha256":hashlib.sha256(ref_prompt.encode("utf-8")).hexdigest() if 'ref_prompt' in locals() and 'rr' in locals() else None,
+                  "license_review_status":"UNVERIFIED"
+                }
+              }
+              generation_meta_path.write_text(json.dumps(generation_meta,indent=2),encoding="utf-8")
 
           def generate_agnes_shot(prompt, previous_frame, idx):
               # Free, local fallback: preserve the current founder frame and animate a
@@ -492,8 +503,9 @@ jobs:
                       v=next(s for s in probe["streams"] if s["codec_type"]=="video")
                       a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
                   if not a: raise RuntimeError(f"Checkpoint shot {idx} has no audio after fallback repair.")
-                  generation_records.append({"shot":idx,"beat":beat,"duration_seconds":float(probe["format"]["duration"]),
-                    "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"continuity_input":"restored checkpoint"})
+                  generation_records.append({"shot":idx,"beat":beat,"provider":"UNKNOWN_RESTORED_CHECKPOINT","model":"UNKNOWN",
+                    "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
+                    "audio_codec":a["codec_name"],"continuity_input":"restored checkpoint","license_review_status":"UNVERIFIED"})
                   print(f"Keeping completed checkpoint shot {idx}; no regeneration.",flush=True)
                   continue
               motion=(f"One continuous cinematic shot, no cuts. {character} "
@@ -559,8 +571,10 @@ jobs:
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
               if not next_ref.exists() or next_ref.stat().st_size<1000: raise RuntimeError(f"Could not extract continuity frame from shot {idx}.")
               previous=next_ref
-              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"duration_seconds":float(probe["format"]["duration"]),
-                "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"continuity_input":str(previous)})
+              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_provider,
+                "prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),"license_review_status":"UNVERIFIED",
+                "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
+                "audio_codec":a["codec_name"],"continuity_input":str(previous)})
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
@@ -662,6 +676,9 @@ jobs:
           print(json.dumps(report,indent=2))
           PY
 
+      - name: Build asset provenance manifest
+        if: always()
+        run: python scripts/asset_provenance.py --root output
       - name: Upload finished Short and quality evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -679,6 +696,9 @@ jobs:
             output/youtube_package.json
             output/production_report.json
             output/quota_wait.json
+            output/research_brief.json
+            output/asset_generation_metadata.json
+            output/asset_provenance.json
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
