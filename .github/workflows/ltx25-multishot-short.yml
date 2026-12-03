@@ -72,6 +72,8 @@ jobs:
           candidates=[]
           latest_aux=None
           latest_aux_time=""
+          latest_evaluation=None
+          latest_evaluation_time=""
           for run in runs.json().get("workflow_runs",[]):
               if str(run["id"])==current or run.get("status")!="completed": continue
               arts=requests.get(f"{base}/actions/runs/{run['id']}/artifacts?per_page=100",headers=headers,timeout=30)
@@ -96,6 +98,10 @@ jobs:
                               else:
                                   break
                           created=run.get("created_at","")
+                          evaluation_member=next((n for n in names if n.endswith("evaluation_history.jsonl")),None)
+                          if evaluation_member and created>=latest_evaluation_time:
+                              latest_evaluation=(archive,names)
+                              latest_evaluation_time=created
                           report_member=next((n for n in names if n.endswith("production_report.json")),None)
                           report=None
                           if report_member:
@@ -123,6 +129,15 @@ jobs:
                               target=os.path.join("output",os.path.basename(member))
                               with open(target,"wb") as handle: handle.write(z.read(member))
                   print("Applied the newest provider cooldown metadata without replacing the better shot checkpoint.")
+              if latest_evaluation:
+                  evaluation_archive,evaluation_names=latest_evaluation
+                  with zipfile.ZipFile(io.BytesIO(evaluation_archive)) as z:
+                      for member in evaluation_names:
+                          basename=os.path.basename(member)
+                          if basename in ("evaluation_history.jsonl","evaluation_record.json","improvement_candidates.json"):
+                              with open(os.path.join("output",basename),"wb") as handle:
+                                  handle.write(z.read(member))
+                  print("Restored the newest cross-run evaluation memory independently of the selected best shot checkpoint.")
               report_path="output/production_report.json"
               if os.path.exists(report_path):
                   try:
@@ -225,6 +240,7 @@ jobs:
                 "Research brief: " + json.dumps(research_sources) + "\nExact topic: " + topic
               )
               model_id="@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+              (Path("output")/"script_prompt.txt").write_text(plan_prompt,encoding="utf-8")
               ai_url=f"https://api.cloudflare.com/client/v4/accounts/{os.environ['CLOUDFLARE_ACCOUNT_ID']}/ai/v1/chat/completions"
               ai_response=requests.post(ai_url,
                 headers={"Authorization":"Bearer "+os.environ["CLOUDFLARE_API_TOKEN"],"Content-Type":"application/json"},
@@ -272,6 +288,10 @@ jobs:
           script_plan["research_sources"]=research_sources
           script_plan["research_brief_sha256"]=research_brief.get("content_sha256")
           script_plan["research_version"]=4
+          script_plan["script_prompt_version"]="research-grounded-short-v4"
+          prompt_file=Path("output")/"script_prompt.txt"
+          if not script_plan.get("script_prompt_sha256") and prompt_file.exists():
+              script_plan["script_prompt_sha256"]=hashlib.sha256(prompt_file.read_bytes()).hexdigest()
           for scene in script_plan["scenes"]:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
@@ -319,7 +339,7 @@ jobs:
               }
               generation_meta_path.write_text(json.dumps(generation_meta,indent=2),encoding="utf-8")
 
-          def generate_agnes_shot(prompt, previous_frame, idx):
+          def generate_local_fallback_shot(prompt, previous_frame, idx):
               # Free, local fallback: preserve the current founder frame and animate a
               # polished explanatory graphic. No external video API or paid credits.
               from PIL import ImageDraw, ImageFont, ImageFilter
@@ -378,105 +398,16 @@ jobs:
                   check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
               print(f"Local motion-graphic fallback generated for shot {idx}; external video APIs were not called.",flush=True)
               return str(target)
-              key=os.environ.get("AGNES_API_KEY","").strip()
-              if not key:
-                  print("AGNES_API_KEY is unavailable; cannot use the secondary video backend.",flush=True)
-                  return None
-              headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"}
-              model="agnes-video-2.5-flash"
-              base="https://apihub.agnes-ai.com"
-              first_frame_url=None
-              cloud=os.environ.get("CLOUDINARY_CLOUD_NAME","").strip()
-              ck=os.environ.get("CLOUDINARY_API_KEY","").strip()
-              cs=os.environ.get("CLOUDINARY_API_SECRET","").strip()
-              if cloud and ck and cs and Path(str(previous_frame)).exists():
-                  stamp=str(int(time.time()))
-                  signed={"folder":"anime-short-continuity","timestamp":stamp}
-                  signature=hashlib.sha1(("&".join(f"{k}={signed[k]}" for k in sorted(signed))+cs).encode()).hexdigest()
-                  with open(previous_frame,"rb") as image_file:
-                      upload=requests.post(f"https://api.cloudinary.com/v1_1/{cloud}/image/upload",
-                        data={**signed,"api_key":ck,"signature":signature},
-                        files={"file":image_file},timeout=90)
-                  if not upload.ok:
-                      raise RuntimeError(f"Cloudinary continuity-frame upload failed HTTP {upload.status_code}: {upload.text[:800]}")
-                  first_frame_url=upload.json().get("secure_url")
-                  if not first_frame_url: raise RuntimeError("Cloudinary upload returned no secure_url.")
-                  payload={"model":model,"prompt":prompt+" Continue naturally from the supplied exact first frame; preserve the protagonist's identity and wardrobe.",
-                    "mode":"keyframe","first_frame":first_frame_url,"seconds":"4","size":"720P","seed":20271127+idx}
-                  print(f"Agnes fallback shot {idx}: using previous shot's final frame as a keyframe.",flush=True)
-              else:
-                  payload={"model":model,"prompt":prompt,"mode":"text","seconds":"4","size":"720P","aspect_ratio":"9:16","seed":20271127+idx}
-                  print(f"Agnes fallback shot {idx}: keyframe hosting unavailable; using the fixed character description.",flush=True)
-              task=None
-              attempt=0
-              max_create_attempts=3
-              while attempt<max_create_attempts:
-                  attempt+=1
-                  response=requests.post(base+"/v1/videos",headers=headers,json=payload,timeout=90)
-                  print(f"Agnes create attempt {attempt}: HTTP {response.status_code}",flush=True)
-                  if response.ok:
-                      task=response.json()
-                      break
-                  try: error=response.json()
-                  except Exception: error={"message":response.text[:800]}
-                  code=str(error.get("code","")); message=str(error.get("message",""))
-                  retryable=(response.status_code in (408,429,500,502,503,504) or "video_queue_full" in (code+" "+message))
-                  if retryable:
-                      print("Agnes queue/rate limit is busy; waiting 65 seconds before retry.",flush=True)
-                      time.sleep(65)
-                      continue
-                  raise RuntimeError(f"Agnes task creation failed HTTP {response.status_code}: {json.dumps(error)[:1000]}")
-              if task is None:
-                  from datetime import datetime, timezone, timedelta
-                  retry_at=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat()
-                  state={"status":"WAITING_FOR_QUOTA","topic":topic,"blocked_provider":"Agnes Video 2.5 Flash",
-                    "blocked_at_shot":idx,"completed_shots":completed,"retry_after_utc":retry_at,
-                    "reason":"Agnes returned retryable queue/rate-limit responses across three bounded attempts."}
-                  (out/"quota_wait.json").write_text(json.dumps(state,indent=2),encoding="utf-8")
-                  report={"status":"WAITING_FOR_QUOTA","topic":topic,"shots_generated":len(completed),
-                    "blocked_at_shot":idx,"retry_after_utc":retry_at,
-                    "reason":"No video provider accepted the next shot; completed checkpoints were preserved."}
-                  (out/"production_report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-                  print(json.dumps(state,indent=2),flush=True)
-                  raise SystemExit(2)
-              video_id=task.get("video_id") or task.get("id") or task.get("task_id")
-              if not video_id: raise RuntimeError(f"Agnes returned no video_id: {json.dumps(task)[:1000]}")
-              print("Agnes accepted video task:",video_id,flush=True)
-              poll_deadline=time.time()+22*60
-              result=None
-              while time.time()<poll_deadline:
-                  poll=requests.get(base+"/agnesapi",headers={"Authorization":f"Bearer {key}"},
-                    params={"video_id":video_id,"model_name":model},timeout=60)
-                  if not poll.ok:
-                      if poll.status_code in (408,429,500,502,503,504,520,522,524):
-                          time.sleep(20); continue
-                      raise RuntimeError(f"Agnes polling failed HTTP {poll.status_code}: {poll.text[:800]}")
-                  result=poll.json()
-                  status=result.get("status") or (result.get("data") or {}).get("status")
-                  print("Agnes generation status:",status,flush=True)
-                  if status=="completed": break
-                  if status=="failed": raise RuntimeError(f"Agnes generation failed: {json.dumps(result)[:1200]}")
-                  time.sleep(15)
-              else:
-                  raise RuntimeError("Agnes generation exceeded the 22-minute processing window.")
-              video_url=result.get("url") or (result.get("metadata") or {}).get("url") or (result.get("data") or {}).get("url")
-              if not video_url: raise RuntimeError(f"Agnes completed without a video URL: {json.dumps(result)[:1200]}")
-              downloaded=requests.get(video_url,timeout=180)
-              downloaded.raise_for_status()
-              target=shots/f"shot_{idx}_agnes_raw.mp4"
-              target.write_bytes(downloaded.content)
-              if target.stat().st_size<50000: raise RuntimeError("Agnes returned an unexpectedly small MP4.")
-              return str(target)
+
 
           hf_token=os.environ.get("HF_TOKEN") or None
-          client=Client("Lightricks/LTX-2.5",token=hf_token,httpx_kwargs={"timeout":1200})
-          print("Connected to public LTX-2.5 using the configured Hugging Face token." if hf_token else "Connected anonymously; no HF_TOKEN secret is configured.")
-          client.view_api()
+          client=None
+          print("LTX-2.5 client will connect lazily on the first shot; a connection failure will use the free local fallback.",flush=True)
           previous=ref_path
           generation_records=[]
           start=time.time()
           new_generated=0
-          use_agnes=False
+          use_local_fallback=False
           completed=[]
           for i in range(1,len(scenes)+1):
               mp4=shots/f"shot_{i}.mp4"
@@ -486,6 +417,22 @@ jobs:
           if completed:
               previous=shots/f"shot_{completed[-1]}_last_frame.png"
               print(f"Checkpoint restored: {len(completed)} completed shots; resuming at shot {completed[-1]+1}.",flush=True)
+
+          recovery_path=out/"recovery_state.json"
+          provider_retry_count=0
+          def save_recovery_state(status,blocked_at_shot=None,error=None):
+              state={"schema_version":1,"status":status,"topic":topic,
+                "total_shots":len(scenes),"completed_shots":sorted(set(completed)),
+                "last_successful_shot":max(completed) if completed else 0,
+                "next_shot":next((n for n in range(1,len(scenes)+1) if n not in completed),None),
+                "provider_retry_count":provider_retry_count,
+                "fallback_mode":"local_motion_graphics" if use_local_fallback else "ltx_primary",
+                "blocked_at_shot":blocked_at_shot,"last_error":(error or "")[:1200],
+                "updated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}
+              temporary=recovery_path.with_suffix(".json.tmp")
+              temporary.write_text(json.dumps(state,indent=2),encoding="utf-8")
+              os.replace(temporary,recovery_path)
+          save_recovery_state("RUNNING")
 
           for idx,(beat,visual) in enumerate(scenes,1):
               existing=shots/f"shot_{idx}.mp4"
@@ -516,26 +463,39 @@ jobs:
                 "No text, no captions, no readable letters, no logos, no watermarks, no face morphing, no extra fingers.")
               print(f"Submitting shot {idx}/6: {beat}",flush=True)
               shot_provider="Lightricks/LTX-2.5"
-              if use_agnes:
-                  result=generate_agnes_shot(motion,previous,idx)
-                  if result is None:
-                      raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
-                  shot_provider="Local FFmpeg motion-graphic fallback" if "_local_fallback.mp4" in result else "Agnes Video 2.5 Flash"
+              if use_local_fallback:
+                  result=generate_local_fallback_shot(motion,previous,idx)
+                  shot_provider="Local FFmpeg motion-graphic fallback"
               else:
-                  try:
-                      job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
-                      result=job.result()
-                  except AppError as exc:
-                      message=str(exc)
-                      if "ZeroGPU" in message or "runs limit" in message or "quota" in message.lower():
-                          print("LTX-2.5 quota exhausted. Switching remaining scenes to the tested Agnes Video 2.5 Flash backend.",flush=True)
-                          use_agnes=True
-                          result=generate_agnes_shot(motion,previous,idx)
-                          if result is None:
-                              raise RuntimeError("Agnes did not accept the next shot; quota wait state was recorded.")
-                          shot_provider="Local FFmpeg motion-graphic fallback" if "_local_fallback.mp4" in result else "Agnes Video 2.5 Flash"
-                      else:
-                          raise
+                  for attempt in range(1,3):
+                      try:
+                          if client is None:
+                              client=Client("Lightricks/LTX-2.5",token=hf_token,httpx_kwargs={"timeout":1200})
+                          job=client.submit(motion,handle_file(str(previous)),768,512,4.0,42+idx,"conv",False,False,False,api_name="/run")
+                          result=job.result()
+                          break
+                      except Exception as exc:
+                          message=str(exc)
+                          lowered=message.casefold()
+                          quota_error=any(token in lowered for token in ("zerogpu","runs limit","quota","429","rate limit"))
+                          transient_error=quota_error or any(token in lowered for token in (
+                              "timeout","timed out","connection","temporarily","unavailable","502","503","504","gateway"
+                          ))
+                          if not transient_error:
+                              save_recovery_state("FAILED",blocked_at_shot=idx,error=message)
+                              raise
+                          provider_retry_count += 1
+                          if attempt<2 and not quota_error:
+                              print(f"LTX transient failure on shot {idx}, attempt {attempt}/2: {message[:300]}. Retrying once in 20 seconds.",flush=True)
+                              time.sleep(20)
+                              continue
+                          reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
+                          print(f"LTX {reason}; switching this and remaining shots to the free local motion-graphic fallback.",flush=True)
+                          use_local_fallback=True
+                          save_recovery_state("FALLBACK_ACTIVE",blocked_at_shot=idx,error=message)
+                          result=generate_local_fallback_shot(motion,previous,idx)
+                          shot_provider="Local FFmpeg motion-graphic fallback"
+                          break
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
               if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
@@ -578,9 +538,11 @@ jobs:
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
+              save_recovery_state("RUNNING")
               # Continue through the remaining scenes in this run; the quota guard
               # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
+          save_recovery_state("SHOTS_COMPLETE")
           # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
           concat=out/"shots_concat.txt"
           concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\n" for i in range(1,len(scenes)+1)))
@@ -660,7 +622,11 @@ jobs:
           for sec,name in [(1,"frame_01.jpg"),(5,"frame_05.jpg"),(9,"frame_09.jpg"),(13,"frame_13.jpg"),(17,"frame_17.jpg"),(21,"frame_21.jpg")]:
               subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with Agnes Video 2.5 Flash fallback",
+          subprocess.run(["python","scripts/visual_qc.py","--video",str(out/"final_short.mp4"),
+            "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
+            check=True)
+          visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
+          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with free local FFmpeg motion-graphic fallback",
             "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
             "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
@@ -671,6 +637,7 @@ jobs:
             "fact_check_status":"HUMAN_REVIEW_REQUIRED","fact_check_checklist":research_brief.get("human_review_checklist",[]),
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
             "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
+            "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
             "visual_review":"mandatory human review; technical success is not publication approval"}
           (out/"production_report.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
@@ -679,6 +646,9 @@ jobs:
       - name: Build asset provenance manifest
         if: always()
         run: python scripts/asset_provenance.py --root output
+      - name: Update persistent evaluation memory
+        if: always()
+        run: python scripts/evaluation_ledger.py --root output --run-id "$CURRENT_RUN_ID"
       - name: Upload finished Short and quality evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -699,6 +669,13 @@ jobs:
             output/research_brief.json
             output/asset_generation_metadata.json
             output/asset_provenance.json
+            output/recovery_state.json
+            output/evaluation_history.jsonl
+            output/evaluation_record.json
+            output/improvement_candidates.json
+            output/script_prompt.txt
+            output/visual_qc_report.json
+            output/visual_qc_contact_sheet.jpg
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore

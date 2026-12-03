@@ -9,6 +9,8 @@ on:
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
       - 'scripts/asset_provenance.py'
+      - 'scripts/visual_qc.py'
+      - 'scripts/evaluation_ledger.py'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
-          python -m pip install --quiet pyyaml requests
+          python -m pip install --quiet pyyaml requests pillow numpy imageio-ffmpeg
           python - <<'PY'
           import yaml, re, textwrap
           from pathlib import Path
@@ -79,6 +81,23 @@ jobs:
           package_text=package_path.read_text(encoding="utf-8")
           assert "scripts/asset_provenance.py" in package_text
           assert "asset_provenance_review.json" in package_text
+          visual_path=Path("scripts/visual_qc.py")
+          visual_source=visual_path.read_text(encoding="utf-8")
+          compile(visual_source,str(visual_path),"exec")
+          assert "VISUAL_SCREENING_PASSED_HUMAN_REVIEW_REQUIRED" in visual_source
+          assert "visual_qc.py" in production_text
+          assert "visual_qc.py" in package_text
+          assert "visual_qc_contact_sheet.jpg" in production_text
+          assert "visual_qc_report.json" in package_text
+          evaluation_path=Path("scripts/evaluation_ledger.py")
+          evaluation_source=evaluation_path.read_text(encoding="utf-8")
+          compile(evaluation_source,str(evaluation_path),"exec")
+          assert "evaluation_ledger.py" in production_text
+          assert "evaluation_history.jsonl" in production_text
+          assert "automatic_prompt_mutation" in evaluation_source
+          assert "research_source_count" in evaluation_source
+          assert "visual_warning_count" in evaluation_source
+          assert "provenance_unresolved_item_count" in evaluation_source
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
@@ -111,4 +130,37 @@ jobs:
               assert manifest["unresolved_item_count"]>0
               assert all(len(x["sha256"])==64 for x in manifest["sources"][0]["assets"])
           print("PASS: asset provenance manifest hashes media, resolves known model records, and flags unverified rights.")
+          PY
+          FFMPEG_BIN="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
+          "$FFMPEG_BIN" -y -v error -f lavfi -i "testsrc2=size=360x640:rate=24:duration=15" -f lavfi -i "sine=frequency=440:duration=15" -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac /tmp/visual-qc-fixture.mp4
+          python scripts/visual_qc.py --video /tmp/visual-qc-fixture.mp4 --output /tmp/visual-qc-report.json --contact-sheet /tmp/visual-qc-sheet.jpg
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report=json.loads(Path("/tmp/visual-qc-report.json").read_text())
+          assert report["videos"] and report["videos"][0]["sample_count"] >= 15
+          assert Path("/tmp/visual-qc-sheet.jpg").is_file()
+          print("PASS: visual QC samples the fixture video and creates a contact sheet.")
+          PY
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              (root/"production_report.json").write_text(json.dumps({
+                  "topic":"evaluation test","status":"TEST",
+                  "shot_records":[{"shot":1,"provider":"Local FFmpeg motion-graphic fallback","prompt_sha256":"a"*64}]
+              }))
+              (root/"research_brief.json").write_text(json.dumps({"status":"TEST","sources":[{"url":"https://example.org"}]}))
+              (root/"asset_provenance.json").write_text(json.dumps({"status":"PROVENANCE_REVIEW_REQUIRED","unresolved_item_count":2}))
+              (root/"visual_qc_report.json").write_text(json.dumps({"status":"VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","warnings":["possible freeze"]}))
+              (root/"recovery_state.json").write_text(json.dumps({"status":"SHOTS_COMPLETE","provider_retry_count":1,"fallback_mode":"local_motion_graphics"}))
+              (root/"script_plan.json").write_text(json.dumps({"script_prompt_version":"test-v1","script_prompt_sha256":"b"*64}))
+              for run_id in ("fixture-1","fixture-1","fixture-2"):
+                  subprocess.run([sys.executable,"scripts/evaluation_ledger.py","--root",str(root),"--run-id",run_id],check=True)
+              history=[json.loads(x) for x in (root/"evaluation_history.jsonl").read_text().splitlines()]
+              assert len(history)==2, "same-run retries must be idempotent"
+              areas={x["area"] for x in json.loads((root/"improvement_candidates.json").read_text())["candidates"]}
+              assert {"provider_reliability","visual_quality","asset_provenance","research_coverage"} <= areas
+          print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
           PY

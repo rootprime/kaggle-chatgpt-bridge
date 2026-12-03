@@ -7,6 +7,7 @@ on:
       - 'scripts/final_video_qc.py'
       - 'scripts/package_shorts.py'
       - 'scripts/asset_provenance.py'
+      - 'scripts/visual_qc.py'
   issues:
     types: [opened]
   workflow_dispatch:
@@ -60,13 +61,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python3 -m pip install --user Pillow
+          python3 -m pip install --user Pillow numpy
           python3 scripts/package_shorts.py
           python3 scripts/asset_provenance.py --root short01_source --root short02_source --output package/asset_provenance_review.json
           cp short01/short01_polished.mp4 package/
           cp short02/short02_polished.mp4 package/
       - name: Normalize and validate both final Shorts
         run: python3 scripts/final_video_qc.py
+      - name: Screen final visuals and create contact sheet
+        run: |
+          python3 scripts/visual_qc.py --video package/short01_final.mp4 --video package/short02_final.mp4 \
+            --output package/visual_qc_report.json --contact-sheet package/visual_qc_contact_sheet.jpg
       - name: Upload final review package
         uses: actions/upload-artifact@v4
         with:
