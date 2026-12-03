@@ -43,6 +43,8 @@ jobs:
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || '' }}
 
     steps:
+      - name: Checkout production code and QC scripts
+        uses: actions/checkout@v4
       - name: Install production dependencies
         run: |
           sudo apt-get update
