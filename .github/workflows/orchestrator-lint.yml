@@ -11,6 +11,7 @@ on:
       - 'scripts/asset_provenance.py'
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
+      - 'scripts/script_quality_gate.py'
   workflow_dispatch:
 
 permissions:
@@ -98,6 +99,13 @@ jobs:
           assert "research_source_count" in evaluation_source
           assert "visual_warning_count" in evaluation_source
           assert "provenance_unresolved_item_count" in evaluation_source
+          script_gate_path=Path("scripts/script_quality_gate.py")
+          script_gate_source=script_gate_path.read_text(encoding="utf-8")
+          compile(script_gate_source,str(script_gate_path),"exec")
+          assert "script_quality_gate.py" in production_text
+          assert "script_quality_report.json" in production_text
+          assert "duplicate_scene_pairs" in script_gate_source
+          assert "TEXT_ONLY_PATTERNS" in script_gate_source
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
 
@@ -163,4 +171,34 @@ jobs:
               areas={x["area"] for x in json.loads((root/"improvement_candidates.json").read_text())["candidates"]}
               assert {"provider_reliability","visual_quality","asset_provenance","research_coverage"} <= areas
           print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
+          PY
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          narration=("AI agents can pursue a goal, choose among approved tools, and adapt as new information arrives. "
+            "They still need clear permissions, reliable data, and human checks for consequential actions. "
+            "The useful design is not unlimited autonomy; it is a bounded workflow with measurable outcomes and a clear owner.")
+          scenes=[
+            {"beat":"Enter the laboratory","visual":"The founder walks into a dark lab and activates a glowing console."},
+            {"beat":"Study the data","visual":"The founder studies a floating data model while the camera circles slowly."},
+            {"beat":"Connect the systems","visual":"The founder links two holographic systems with a deliberate hand gesture."},
+            {"beat":"Inspect the signal","visual":"The founder examines a moving signal map across transparent glass displays."},
+            {"beat":"Test the mechanism","visual":"The founder tests an autonomous robotic arm beside a precision instrument."},
+            {"beat":"Verify the result","visual":"The founder steps back as a verified workflow completes behind him."}
+          ]
+          plan={"topic":"AI agents","narration":narration,"scenes":scenes,
+            "research_sources":[{"url":"https://arxiv.org/abs/1234"},{"url":"https://api.crossref.org/works/1234"}]}
+          with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); good=root/"good.json"; bad=root/"bad.json"
+            good.write_text(json.dumps(plan))
+            result=subprocess.run([sys.executable,"scripts/script_quality_gate.py","--plan",str(good),"--topic","AI agents","--output",str(root/"good-report.json")])
+            assert result.returncode==0
+            broken=dict(plan); broken["scenes"]=[dict(x) for x in scenes]; broken["scenes"][1]["visual"]=broken["scenes"][0]["visual"]
+            broken["narration"]="Too short to pass this quality gate."
+            bad.write_text(json.dumps(broken))
+            result=subprocess.run([sys.executable,"scripts/script_quality_gate.py","--plan",str(bad),"--topic","AI agents","--output",str(root/"bad-report.json")])
+            assert result.returncode!=0
+            report=json.loads((root/"bad-report.json").read_text())
+            assert report["status"]=="SCRIPT_QUALITY_BLOCKED" and report["duplicate_scene_pairs"]
+          print("PASS: script quality gate accepts a distinct six-shot script and blocks short narration and duplicated scenes.")
           PY

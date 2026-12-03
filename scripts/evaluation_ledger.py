@@ -47,6 +47,7 @@ def build_record(root: Path, run_id: str) -> dict:
     research = load_json(root / "research_brief.json")
     provenance = load_json(root / "asset_provenance.json")
     visual = load_json(root / "visual_qc_report.json")
+    script_quality = load_json(root / "script_quality_report.json")
     recovery = load_json(root / "recovery_state.json")
     plan = load_json(root / "script_plan.json")
     shots = production.get("shot_records", [])
@@ -83,6 +84,8 @@ def build_record(root: Path, run_id: str) -> dict:
         "unknown_provider_shot_count": unknown_provider_shots,
         "recovery_status": recovery.get("status", "MISSING"),
         "provider_retry_count": recovery.get("provider_retry_count", 0),
+        "script_quality_status": script_quality.get("status", "MISSING"),
+        "script_quality_error_count": len(script_quality.get("errors", [])),
         "visual_qc_status": visual.get("status", "MISSING"),
         "visual_warning_count": len(visual_warnings),
         "visual_warnings": visual_warnings[:20],
@@ -103,6 +106,14 @@ def make_candidates(history: list[dict]) -> list[dict]:
             "priority": "high",
             "evidence": "Local fallback was required in at least two of the last five runs.",
             "experiment": "Compare provider availability and latency by shot; tune the primary-provider schedule or quota window without increasing unbounded retries.",
+            "approval_required": True,
+        })
+    if sum(x.get("script_quality_status") == "SCRIPT_QUALITY_BLOCKED" for x in recent) >= 2:
+        candidates.append({
+            "area": "script_generation",
+            "priority": "high",
+            "evidence": "The deterministic script gate blocked generated scripts in at least two of the last five runs.",
+            "experiment": "Review the rejected narration/storyboards, adjust one prompt constraint at a time, and run the fixed script regression set before promoting a prompt version.",
             "approval_required": True,
         })
     if sum(int(x.get("visual_warning_count", 0) or 0) > 0 for x in recent) >= 2:
