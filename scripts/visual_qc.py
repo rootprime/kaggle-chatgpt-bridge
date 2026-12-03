@@ -44,7 +44,7 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
              "-f", "null", "-", "-progress", "pipe:1", "-nostats"],
             text=True, capture_output=True, check=False
         )
-        match = re.search(r"out_time=(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", probe.stdout)
+        match = re.search(r"out_time=(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stdout)
         if not match:
             raise RuntimeError(f"Could not read video duration for {video}: {probe.stderr[-1600:]}")
         hours, minutes, seconds = match.groups()
