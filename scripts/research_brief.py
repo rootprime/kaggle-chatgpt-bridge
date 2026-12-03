@@ -48,7 +48,8 @@ def wikipedia_sources(topic: str) -> list[dict]:
             extract = clean(entry.get("extract", ""))
             if len(extract) >= 100:
                 found.append({
-                    "discovery_provider": "Wikipedia",\n                    "publisher": "Wikipedia",
+                    "discovery_provider": "Wikipedia",
+                    "publisher": "Wikipedia",
                     "title": entry.get("title", title),
                     "url": entry.get("fullurl") or "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_")),
                     "source_type": "tertiary_discovery",
@@ -78,7 +79,8 @@ def crossref_sources(topic: str) -> list[dict]:
             if name:
                 authors.append(name)
         found.append({
-            "discovery_provider": "Crossref",\n            "publisher": clean((item.get("container-title") or ["Crossref record"])[0], 180),
+            "discovery_provider": "Crossref",
+            "publisher": clean((item.get("container-title") or ["Crossref record"])[0], 180),
             "title": title, "url": item.get("URL") or f"https://doi.org/{doi}",
             "doi": doi, "year": year, "authors": authors,
             "source_type": "scholarly_metadata",
@@ -176,7 +178,8 @@ def main() -> int:
     brief["content_sha256"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(brief, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(brief, ensure_ascii=False, indent=2) + "
+", encoding="utf-8")
     print(json.dumps({
         "status": brief["status"], "topic": topic,
         "source_count": brief["source_count"],
