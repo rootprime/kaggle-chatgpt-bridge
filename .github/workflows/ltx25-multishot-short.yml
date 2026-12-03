@@ -398,6 +398,22 @@ jobs:
               previous=shots/f"shot_{completed[-1]}_last_frame.png"
               print(f"Checkpoint restored: {len(completed)} completed shots; resuming at shot {completed[-1]+1}.",flush=True)
 
+          recovery_path=out/"recovery_state.json"
+          provider_retry_count=0
+          def save_recovery_state(status,blocked_at_shot=None,error=None):
+              state={"schema_version":1,"status":status,"topic":topic,
+                "total_shots":len(scenes),"completed_shots":sorted(set(completed)),
+                "last_successful_shot":max(completed) if completed else 0,
+                "next_shot":next((n for n in range(1,len(scenes)+1) if n not in completed),None),
+                "provider_retry_count":provider_retry_count,
+                "fallback_mode":"local_motion_graphics" if use_local_fallback else "ltx_primary",
+                "blocked_at_shot":blocked_at_shot,"last_error":(error or "")[:1200],
+                "updated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}
+              temporary=recovery_path.with_suffix(".json.tmp")
+              temporary.write_text(json.dumps(state,indent=2),encoding="utf-8")
+              os.replace(temporary,recovery_path)
+          save_recovery_state("RUNNING")
+
           for idx,(beat,visual) in enumerate(scenes,1):
               existing=shots/f"shot_{idx}.mp4"
               if idx in completed:
@@ -448,6 +464,7 @@ jobs:
                           if not transient_error:
                               save_recovery_state("FAILED",blocked_at_shot=idx,error=message)
                               raise
+                          provider_retry_count += 1
                           if attempt<2 and not quota_error:
                               print(f"LTX transient failure on shot {idx}, attempt {attempt}/2: {message[:300]}. Retrying once in 20 seconds.",flush=True)
                               time.sleep(20)
@@ -500,9 +517,11 @@ jobs:
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
+              save_recovery_state("RUNNING")
               # Continue through the remaining scenes in this run; the quota guard
               # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
+          save_recovery_state("SHOTS_COMPLETE")
           # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
           concat=out/"shots_concat.txt"
           concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\n" for i in range(1,len(scenes)+1)))
@@ -626,6 +645,7 @@ jobs:
             output/research_brief.json
             output/asset_generation_metadata.json
             output/asset_provenance.json
+            output/recovery_state.json
             output/visual_qc_report.json
             output/visual_qc_contact_sheet.jpg
             output/topic.txt
