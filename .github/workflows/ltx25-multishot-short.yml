@@ -696,6 +696,9 @@ jobs:
             output/youtube_package.json
             output/production_report.json
             output/quota_wait.json
+            output/research_brief.json
+            output/asset_generation_metadata.json
+            output/asset_provenance.json
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
