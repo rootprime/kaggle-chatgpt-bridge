@@ -31,6 +31,7 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
     records, images = [], []
     previous = None
     freeze_run = 0
+    longest_freeze_run = 0
     for index, path in enumerate(paths):
         image = Image.open(path).convert("RGB")
         gray = np.asarray(image.convert("L"), dtype=np.float32)
@@ -44,6 +45,7 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
             freeze_run += 1
         else:
             freeze_run = 0
+        longest_freeze_run = max(longest_freeze_run, freeze_run)
         records.append({
             "time_seconds": index,
             "mean_luma": round(mean_luma, 2),
@@ -54,7 +56,7 @@ def sample_video(video: Path, work: Path) -> tuple[list[dict], list[Image.Image]
         })
         images.append(image.copy())
         previous = arr
-    return records, images, duration
+    return records, images, duration, longest_freeze_run
 
 
 def main() -> int:
@@ -76,11 +78,10 @@ def main() -> int:
             if not video.is_file():
                 hard_errors.append(f"Missing video: {video}")
                 continue
-            records, images, duration = sample_video(video, work)
+            records, images, duration, longest_freeze = sample_video(video, work)
             # Ignore fade-in/out edges when flagging black frames.
             interior = [x for x in records if 1.5 <= x["time_seconds"] <= duration - 1.5]
             black = [x["time_seconds"] for x in interior if x["mean_luma"] < 8 and x["near_black_fraction"] > 0.92]
-            longest_freeze = max((x["freeze_run_seconds"] for x in records), default=0)
             low_detail = [x["time_seconds"] for x in records if x["luma_stddev"] < 8]
             if black:
                 warnings.append(f"{video.name}: near-black interior samples at {black}")
