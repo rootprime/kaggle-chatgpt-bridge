@@ -14,10 +14,10 @@ See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the tar
 2. Put the topic after the title prefix: `[LTX25 MULTISHOT] Your topic here`.
 3. Submit the issue. The issue title is the authoritative topic input.
 4. GitHub Actions first builds a topic-matched research brief from Crossref, arXiv and Wikipedia discovery APIs. Script generation is blocked if no sources are retrieved or the brief belongs to another topic. Cloudflare Workers AI then creates the script and six-scene storyboard from that brief.
-5. LTX-2.5 is attempted first. If its public ZeroGPU quota is exhausted, the workflow switches the remaining scenes to Agnes Video 2.5 Flash. When Cloudinary credentials are available, each Agnes scene is conditioned on the previous scene's final frame.
-6. Completed shots are checkpointed. If LTX quota is exhausted and Agnes is also unavailable, the run records `WAITING_FOR_QUOTA`, preserves checkpoints, and fails visibly instead of reporting a false success.
-7. Scheduled retries respect a six-hour cooldown after provider congestion. A deliberate **Run workflow** dispatch clears the wait marker and resumes from saved shots.
-8. Download the `ltx25-multishot-short` artifact from the run. A green run alone is not proof of a finished video: verify that `final_short.mp4` and a `GENERATED_METADATA_VALIDATED` report exist.
+5. LTX-2.5 is attempted first. Transient connection/provider failures receive one bounded retry; quota/rate-limit failures switch the current and remaining scenes to the free local FFmpeg motion-graphic fallback. No paid secondary video API is called.
+6. Completed shots and an atomic `recovery_state.json` are saved after each successful scene. The run records the provider, retry count, next shot and fallback mode so interrupted runs can resume without regenerating completed scenes.
+7. Scheduled retries respect provider cooldown metadata. A deliberate **Run workflow** dispatch resumes from saved shots.
+8. `evaluation_history.jsonl` persists across checkpoint artifacts. Each run records research coverage, prompt versions/hashes, provider retries, visual warnings, provenance gaps and output hashes. Repeated problems create improvement candidates; prompts are not mutated automatically.\n9. Download the `ltx25-multishot-short` artifact from the run. A green run alone is not proof of a finished video: verify that `final_short.mp4` and a `GENERATED_METADATA_VALIDATED` report exist.
 
 Alternatively, open **Actions → LTX-2.5 multi-shot anime Short production → Run workflow** and enter a topic in the `topic` field.
 
