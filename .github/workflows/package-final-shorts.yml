@@ -1,6 +1,11 @@
 name: Package Final YouTube Shorts
 
 on:
+  push:
+    paths:
+      - '.github/workflows/package-final-shorts.yml'
+      - 'scripts/final_video_qc.py'
+      - 'scripts/package_shorts.py'
   issues:
     types: [opened]
   workflow_dispatch:
@@ -32,7 +37,7 @@ permissions:
 
 jobs:
   package:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[PACKAGE FINAL SHORTS]'))
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[PACKAGE FINAL SHORTS]'))
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
