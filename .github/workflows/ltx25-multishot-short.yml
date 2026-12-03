@@ -527,12 +527,23 @@ jobs:
                               time.sleep(20)
                               continue
                           reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
-                          print(f"LTX {reason}; switching this and remaining shots to the free local motion-graphic fallback.",flush=True)
-                          use_local_fallback=True
-                          save_recovery_state("FALLBACK_ACTIVE",blocked_at_shot=idx,error=message)
-                          result=generate_local_fallback_shot(motion,previous,idx)
-                          shot_provider="Local FFmpeg motion-graphic fallback"
-                          break
+                          from datetime import datetime, timedelta, timezone
+                          retry_minutes=360 if quota_error else 30
+                          retry_after=datetime.now(timezone.utc)+timedelta(minutes=retry_minutes)
+                          retry_after_text=retry_after.isoformat()
+                          save_recovery_state("WAITING_FOR_QUOTA",blocked_at_shot=idx,error=message)
+                          wait_report={
+                              "status":"WAITING_FOR_QUOTA","topic":topic,
+                              "retry_after_utc":retry_after_text,"blocked_at_shot":idx,
+                              "completed_shots":sorted(set(completed)),"reason":reason,
+                              "error":message[:1200],"human_review_required":True,
+                              "publication_approval":False,
+                              "note":"No text-card fallback is permitted for cinematic production; completed shot checkpoints are preserved."
+                          }
+                          (out/"production_report.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                          (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                          print(f"LTX {reason}; preserving {len(completed)}/6 shots and deferring the run until {retry_after_text}.",flush=True)
+                          raise RuntimeError(f"LTX provider {reason}; no static-card fallback is allowed. Checkpoint preserved; retry after {retry_after_text}.")
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
               if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
