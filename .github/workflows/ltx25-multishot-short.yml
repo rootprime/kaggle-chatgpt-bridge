@@ -605,7 +605,7 @@ jobs:
             "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
             check=True)
           visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
-          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with Agnes Video 2.5 Flash fallback",
+          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":"Lightricks/LTX-2.5 with free local FFmpeg motion-graphic fallback",
             "shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
             "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
             "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
