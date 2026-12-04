@@ -154,14 +154,19 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"WanImageToVideo","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
-      "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["5",0],"negative":["6",0],"latent_image":["8",0],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
+      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
+      "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["8",0],"negative":["8",1],"latent_image":["8",2],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
       "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"auto","codec":"auto"}}
     }
     submitted=requests.post(base_url+"/prompt",json={"prompt":workflow},timeout=120)
-    submitted.raise_for_status()
+    if not submitted.ok:
+        diagnostic = {"http_status": submitted.status_code, "response": submitted.text[:12000], "comfyui_log_tail": (OUT/"comfyui.log").read_text(errors="replace")[-16000:]}
+        receipt.update({"status":"COMFYUI_PROMPT_REJECTED","comfyui_validation":diagnostic})
+        save()
+        print("COMFYUI_PROMPT_REJECTED_DIAGNOSTICS="+json.dumps(diagnostic,ensure_ascii=False),flush=True)
+        submitted.raise_for_status()
     prompt_id=submitted.json()["prompt_id"]
     receipt.update({"status":"GENERATING","prompt_id":prompt_id,"comfyui_local_only":True})
     save()
