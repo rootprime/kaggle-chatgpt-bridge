@@ -235,6 +235,7 @@ jobs:
                   except Exception as exc: print("Could not read prior report:",exc)
           else:
               print("No checkpoint for this topic; starting a clean production run.")
+          PY
       - name: Research the exact topic before script generation
         if: steps.restore_checkpoint.outputs.skip_production != 'true'
         run: |
