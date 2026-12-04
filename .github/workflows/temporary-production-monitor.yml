@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
+  actions: write
   issues: write
 
 concurrency:
@@ -67,3 +67,5 @@ jobs:
 
           gh api "repos/$REPO/issues/$TRACKING_ISSUE/comments" -f body="$body"
           echo "Posted terminal notification to issue #$TRACKING_ISSUE."
+          gh api -X PUT "repos/$REPO/actions/workflows/temporary-production-monitor.yml/disable"
+          echo "Disabled the temporary monitor after terminal notification."
