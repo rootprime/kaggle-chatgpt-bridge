@@ -127,11 +127,13 @@ Automated checks can detect clipping, silence, duration, loudness and some spect
 7. Keep voice recordings and model files out of public artifacts; use private storage with limited retention.
 8. Add an explicit human approval checkpoint before a converted voice is used in a finished Short.
 
-## Current workflow warning
+## Workflow integration status
 
-The existing `.github/workflows/ltx25-multishot-short.yml` currently installs `edge-tts` and generates `voice.mp3` using the preset `en-US-GuyNeural`. That is a legacy TTS path and does **not** satisfy this design. Do not treat existing output as The Architect's approved voice.
+The public `.github/workflows/ltx25-multishot-short.yml` has been changed to remove `edge-tts`, its import, and the synthesized narration call. It now produces `visual_preview.mp4`, `narration.txt`, and `narration_request.json` only. The preview is intentionally silent; it is not a final Short and is not publication-approved.
 
-The workflow should not be run for a publication-intended Short until the TTS call is replaced and the human-recording gate is implemented.
+The private `rootprime/Audio` assembly workflow now expects that visual preview plus its `production_report.json` and `asset_provenance.json`. It requires a separately approved human narration artifact and a `visual_rights_review.json` attestation bound to the exact visual run and every asset SHA-256. A generic checkbox or an unverified checkpoint is not enough.
+
+Until the human performance, consent permissions, visual rights review, factual review, and human visual/audio checks are complete, the pipeline must remain in `WAITING_FOR_APPROVED_NARRATION` or private-review state. No public upload is performed.
 
 ## First proof of concept
 
