@@ -40,14 +40,14 @@ jobs:
           assert "Communicate(" not in source
           assert "output/final_short.mp4" not in source
           assert '"publication_approval":False' in source
-          blocks = re.findall(r"python\\s+-\\s+<<'PY'\\n(.*?)^\\s*PY\\s*$", source, re.M | re.S)
+          blocks = re.findall(r"python\s+-\s+<<'PY'\n(.*?)^\s*PY\s*$", source, re.M | re.S)
           if not blocks:
               raise SystemExit("No embedded Python heredocs were found.")
           for index, block in enumerate(blocks, 1):
               lines = block.splitlines()
               indents = [len(line) - len(line.lstrip()) for line in lines if line.strip()]
               indent = min(indents) if indents else 0
-              code = "\\n".join(line[indent:] for line in lines)
+              code = "\n".join(line[indent:] for line in lines)
               compile(code, f"production_python_{index}", "exec")
           print(f"PASS: production YAML parsed; {len(blocks)} embedded Python blocks compile; TTS and publishable-output paths absent.")
           PY
