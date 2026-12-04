@@ -1,0 +1,69 @@
+name: Temporary production monitor
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: temporary-production-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check production run and notify when terminal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_RUN_ID: "47441802695"
+          TRACKING_ISSUE: "116"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          run_json="$(gh api "repos/$REPO/actions/runs/$TARGET_RUN_ID")"
+          status="$(jq -r '.status' <<<"$run_json")"
+          conclusion="$(jq -r '.conclusion // "pending"' <<<"$run_json")"
+          run_url="$(jq -r '.html_url' <<<"$run_json")"
+          run_name="$(jq -r '.name' <<<"$run_json")"
+
+          echo "Tracked run: $TARGET_RUN_ID"
+          echo "Workflow: $run_name"
+          echo "Status: $status"
+          echo "Conclusion: $conclusion"
+          echo "URL: $run_url"
+
+          if [[ "$status" != "completed" ]]; then
+            echo "Production is not finished; next scheduled check will retry."
+            exit 0
+          fi
+
+          artifacts_json="$(gh api "repos/$REPO/actions/runs/$TARGET_RUN_ID/artifacts")"
+          artifact_names="$(jq -r '[.artifacts[] | select(.expired == false) | .name] | if length == 0 then "none" else join(", ") end' <<<"$artifacts_json")"
+          artifact_count="$(jq -r '[.artifacts[] | select(.expired == false)] | length' <<<"$artifacts_json")"
+
+          marker="<!-- production-monitor-$TARGET_RUN_ID -->"
+          comments="$(gh api --paginate "repos/$REPO/issues/$TRACKING_ISSUE/comments" --jq '.[].body')"
+          if grep -Fq "$marker" <<<"$comments"; then
+            echo "Terminal notification already posted; monitor is now a no-op."
+            exit 0
+          fi
+
+          body="$marker
+          @rootprime **Production run finished.**
+
+          - Workflow: $run_name
+          - Result: **$conclusion**
+          - Run: $run_url
+          - Unexpired artifacts: $artifact_count ($artifact_names)
+
+          This is the terminal notification from the temporary 30-minute monitor. Verify the MP4 and diagnostics before treating production as accepted."
+
+          gh api "repos/$REPO/issues/$TRACKING_ISSUE/comments" -f body="$body"
+          echo "Posted terminal notification to issue #$TRACKING_ISSUE."
