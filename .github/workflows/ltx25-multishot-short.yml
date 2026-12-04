@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg tesseract-ocr
-          python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy edge-tts pytesseract
+          python -m pip install --upgrade huggingface_hub gradio_client pillow requests numpy pytesseract
 
       - name: Restore latest completed checkpoint
         id: restore_checkpoint
@@ -142,6 +142,18 @@ jobs:
                               latest_aux=(archive,report,checkpoint_topic)
                               latest_aux_time=created
                           if not force_regenerate:
+                              shot_records = report.get("shot_records", []) if isinstance(report, dict) else []
+                              records_by_shot = {int(item["shot"]): item for item in shot_records if isinstance(item, dict) and str(item.get("shot", "")).isdigit()}
+                              metadata_complete = all(
+                                  idx in records_by_shot
+                                  and records_by_shot[idx].get("provider") not in (None, "", "UNKNOWN", "UNKNOWN_RESTORED_CHECKPOINT")
+                                  and records_by_shot[idx].get("model") not in (None, "", "UNKNOWN")
+                                  and records_by_shot[idx].get("prompt_sha256")
+                                  for idx in range(1, shot_count + 1)
+                              )
+                              if shot_count and not metadata_complete:
+                                  print(f"Rejecting checkpoint {art.get('id')}: existing shots lack provider/model/prompt provenance; regenerate instead of relabeling unknown assets.")
+                                  continue
                               candidates.append((shot_count,created,int(art.get("size_in_bytes",0)),archive,checkpoint_topic,report,art.get("id"),run.get("id")))
                   except zipfile.BadZipFile:
                       print(f"Skipping unreadable checkpoint artifact {art.get('id')}.")
@@ -149,9 +161,15 @@ jobs:
               best=max(candidates,key=lambda item:(item[0],item[1],item[2]))
               shot_count,created,size,archive,checkpoint_topic,report,artifact_id,run_id=best
               with zipfile.ZipFile(io.BytesIO(archive)) as z: z.extractall("output")
+              # Purge legacy synthesized narration and any old muxed render from restored artifacts.
+              for legacy_name in ("voice.mp3", "original_score.wav", "final_short.mp4", "final_short_uncaptioned.mp4"):
+                  legacy_path=os.path.join("output", legacy_name)
+                  if os.path.isfile(legacy_path):
+                      os.remove(legacy_path)
+                      print("Removed non-approved legacy media:", legacy_name)
               checkpoint_identity=normalize_topic(checkpoint_topic)
               with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-                  env.write("TOPIC="+checkpoint_identity.replace("\\n"," ").strip()+"\\n")
+                  env.write("TOPIC="+checkpoint_identity.replace("\\n"," ").strip()+"\n")
               print(f"Restored the most complete topic-matched checkpoint: {shot_count}/6 shots from run {run_id} / artifact {artifact_id} (created {created}, {size} bytes).")
               if latest_aux and latest_aux_time>created:
                   aux_archive,aux_report,aux_topic=latest_aux
@@ -175,9 +193,18 @@ jobs:
                   try:
                       report=json.load(open(report_path,encoding="utf-8"))
                       event=os.environ.get("GITHUB_EVENT_NAME","")
-                      if report.get("status") in ("GENERATED_METADATA_VALIDATED","TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED") and shot_count>=6:
+                      shot_records = report.get("shot_records", []) if isinstance(report, dict) else []
+                      records_by_shot = {int(item["shot"]): item for item in shot_records if isinstance(item, dict) and str(item.get("shot", "")).isdigit()}
+                      metadata_complete = all(
+                          idx in records_by_shot
+                          and records_by_shot[idx].get("provider") not in (None, "", "UNKNOWN", "UNKNOWN_RESTORED_CHECKPOINT")
+                          and records_by_shot[idx].get("model") not in (None, "", "UNKNOWN")
+                          and records_by_shot[idx].get("prompt_sha256")
+                          for idx in range(1, 7)
+                      )
+                      if shot_count>=6 and metadata_complete:
                           with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output: output.write("skip_production=true\n")
-                          print("This topic already has a completed six-shot MP4; scheduled retry will not regenerate it.")
+                          print("Six topic-matched shots have provider/model/prompt records. Skipping GPU regeneration; downstream provenance and human-approval gates still run.")
                       elif report.get("status")=="WAITING_FOR_QUOTA":
                           from datetime import datetime, timezone
                           retry_after=report.get("retry_after_utc")
@@ -205,13 +232,12 @@ jobs:
           set -euo pipefail
           mkdir -p output/shots
           python - <<'PY'
-          import os, json, time, shutil, subprocess, asyncio, wave, sys, hashlib
+          import os, json, time, shutil, subprocess, wave, sys, hashlib
           from pathlib import Path
           import requests, base64, numpy as np
           from PIL import Image
           from gradio_client import Client, handle_file
           from gradio_client.exceptions import AppError
-          import edge_tts
 
           import re
           raw_topic=os.environ.get("TOPIC","").strip()
@@ -465,7 +491,9 @@ jobs:
           client=None
           print("LTX-2.5 client will connect lazily on the first shot; a connection failure will use the free local fallback.",flush=True)
           previous=ref_path
-          generation_records=[]
+          prior_report_path=out/"production_report.json"
+          prior_report=json.loads(prior_report_path.read_text(encoding="utf-8")) if prior_report_path.exists() else {}
+          generation_records=list(prior_report.get("shot_records", []))
           start=time.time()
           new_generated=0
           use_local_fallback=False
@@ -511,9 +539,13 @@ jobs:
                       v=next(s for s in probe["streams"] if s["codec_type"]=="video")
                       a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
                   if not a: raise RuntimeError(f"Checkpoint shot {idx} has no audio after fallback repair.")
-                  generation_records.append({"shot":idx,"beat":beat,"provider":"UNKNOWN_RESTORED_CHECKPOINT","model":"UNKNOWN",
-                    "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
-                    "audio_codec":a["codec_name"],"continuity_input":"restored checkpoint","license_review_status":"UNVERIFIED"})
+                  prior_record=next((item for item in generation_records if isinstance(item,dict) and str(item.get("shot"))==str(idx)),None)
+                  if prior_record is None:
+                      raise RuntimeError(f"Refusing to reuse restored shot {idx} without original provider/model/prompt provenance.")
+                  prior_record["duration_seconds"]=float(probe["format"]["duration"])
+                  prior_record["video_codec"]=v["codec_name"]
+                  prior_record["audio_codec"]=a["codec_name"]
+                  prior_record["continuity_input"]="restored checkpoint"
                   print(f"Keeping completed checkpoint shot {idx}; no regeneration.",flush=True)
                   continue
               motion=(f"One continuous cinematic shot, no cuts. {character} "
@@ -615,104 +647,55 @@ jobs:
               # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
           save_recovery_state("SHOTS_COMPLETE")
-          # Concatenate native LTX audio beds and picture, then add narration + subtle original music.
+          # Build a silent visual review master. Final narration is assembled only by
+          # the separate private, consent-gated human-performance workflow.
           concat=out/"shots_concat.txt"
-          concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\n" for i in range(1,len(scenes)+1)))
-          subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),"-c","copy","-movflags","+faststart",str(out/"ltx_native_assembly.mp4")],
+          concat.write_text("".join(f"file '{(shots/f'shot_{i}.mp4').resolve()}'\\n" for i in range(1,len(scenes)+1)))
+          visual_preview=out/"visual_preview.mp4"
+          subprocess.run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(concat),
+            "-map","0:v:0","-an","-c:v","libx264","-preset","veryfast","-crf","19",
+            "-pix_fmt","yuv420p","-movflags","+faststart",str(visual_preview)],
             check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
           (out/"narration.txt").write_text(narration,encoding="utf-8")
-          async def make_voice():
-              await edge_tts.Communicate(narration,"en-US-GuyNeural",rate="-3%",volume="+0%").save(str(out/"voice.mp3"))
-          asyncio.run(make_voice())
-
-          # Soft original synth bed; keep model-generated native audio audible underneath.
-          sr=44100; dur=25.5; t=np.arange(int(sr*dur),dtype=np.float32)/sr
-          music=np.zeros_like(t)
-          for k,f in enumerate((55.0,82.41,110.0,164.81)):
-              music += (0.018/(k+1))*np.sin(2*np.pi*f*t + 0.15*np.sin(2*np.pi*0.08*t))
-          env=np.minimum(1,t/1.5)*np.minimum(1,np.maximum(0,dur-t)/1.8)
-          music*=env
-          with wave.open(str(out/"original_score.wav"),"wb") as wf:
-              wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
-              wf.writeframes((np.clip(music,-0.2,0.2)*32767).astype(np.int16).tobytes())
-
-          # Final mix: preserve native scene audio, place narration forward, score low.
-          subprocess.run(["ffmpeg","-y","-i",str(out/"ltx_native_assembly.mp4"),"-i",str(out/"voice.mp3"),"-i",str(out/"original_score.wav"),
-            "-filter_complex","[0:a]volume=0.30,aresample=44100[model];[1:a]volume=1.15,aresample=44100[voice];[2:a]volume=0.20,aresample=44100[score];[model][voice][score]amix=inputs=3:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[a]",
-            "-map","0:v:0","-map","[a]","-c:v","copy","-c:a","aac","-b:a","192k","-shortest","-movflags","+faststart",str(out/"final_short.mp4")],
-            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-
-          # Build timed captions from the actual narration audio and burn them into the final vertical render.
-          uncaptioned=out/"final_short_uncaptioned.mp4"
-          final_video=out/"final_short.mp4"
-          if not uncaptioned.exists():
-              shutil.move(str(final_video),str(uncaptioned))
-          voice_probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","json",str(out/"voice.mp3")],text=True))
-          voice_duration=float(voice_probe["format"]["duration"])
-          words=narration.split()
-          chunks=[]
-          current=[]
-          for word in words:
-              candidate=" ".join(current+[word])
-              if current and (len(current)>=6 or len(candidate)>34 or current[-1].endswith((".", "!", "?", ","))):
-                  chunks.append(current); current=[word]
-              else:
-                  current.append(word)
-          if current: chunks.append(current)
-          weights=[max(1,len(" ".join(chunk))) for chunk in chunks]
-          total_weight=sum(weights)
-          cursor=0.0
-          srt=[]
-          def srt_time(value):
-              millis=int(round(value*1000))
-              hours,millis=divmod(millis,3600000)
-              minutes,millis=divmod(millis,60000)
-              seconds,millis=divmod(millis,1000)
-              return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
-          for number,(chunk,weight) in enumerate(zip(chunks,weights),1):
-              start=cursor
-              end=voice_duration if number==len(chunks) else cursor+voice_duration*weight/total_weight
-              caption=" ".join(chunk)
-              if len(caption)>34:
-                  split_at=caption.rfind(" ",0,34)
-                  if split_at>0: caption=caption[:split_at]+"\n"+caption[split_at+1:]
-              srt.extend([str(number),f"{srt_time(start)} --> {srt_time(end)}",caption,""])
-              cursor=end
-          (out/"subtitles.srt").write_text("\n".join(srt),encoding="utf-8")
-          # Smaller, two-line-safe captions with a larger bottom safe-area margin.
-          subtitle_filter="subtitles=output/subtitles.srt:force_style='FontName=Arial,FontSize=16,PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=150,MarginL=64,MarginR=64'"
-          subprocess.run(["ffmpeg","-y","-i",str(uncaptioned),"-vf",subtitle_filter,
-            "-c:v","libx264","-preset","veryfast","-crf","19","-pix_fmt","yuv420p",
-            "-c:a","copy","-movflags","+faststart",str(final_video)],
-            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          print(f"Burned {len(chunks)} timed subtitle cues into final_short.mp4; source timing derived from {voice_duration:.2f}s narration.")
-          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate","-of","json",str(out/"final_short.mp4")],text=True))
-          v=next(s for s in p["streams"] if s["codec_type"]=="video"); a=next(s for s in p["streams"] if s["codec_type"]=="audio")
+          narration_request={
+            "schema_version":1,"topic":topic,"script":narration,
+            "status":"WAITING_FOR_APPROVED_HUMAN_PERFORMANCE",
+            "requirements":{"source":"human performance recorded for this script",
+              "consent":"explicit authorization for recording, conversion, target voice use and publication",
+              "tts_permitted":False,"synthetic_or_unconsented_voice_permitted":False},
+            "note":"Narration brief only. No synthesized or unapproved voice is generated or muxed."
+          }
+          (out/"narration_request.json").write_text(json.dumps(narration_request,indent=2),encoding="utf-8")
+          p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate","-of","json",str(visual_preview)],text=True))
+          v=next(s for s in p["streams"] if s["codec_type"]=="video")
           duration=float(p["format"]["duration"])
           assert v["codec_name"]=="h264" and (v["width"],v["height"])==(720,1280)
-          assert a["codec_name"]=="aac" and 21<=duration<=28, f"Unexpected final duration {duration}"
+          assert 21<=duration<=28, f"Unexpected visual preview duration {duration}"
           for sec,name in [(1,"frame_01.jpg"),(5,"frame_05.jpg"),(9,"frame_09.jpg"),(13,"frame_13.jpg"),(17,"frame_17.jpg"),(21,"frame_21.jpg")]:
-              subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(out/"final_short.mp4"),"-frames:v","1",str(out/name)],
+              subprocess.run(["ffmpeg","-y","-ss",str(min(sec,duration-0.1)),"-i",str(visual_preview),"-frames:v","1",str(out/name)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          subprocess.run(["python","scripts/visual_qc.py","--video",str(out/"final_short.mp4"),
+          subprocess.run(["python","scripts/visual_qc.py","--video",str(visual_preview),
             "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
             check=True)
           visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
           actual_providers=sorted({str(x.get("provider","UNKNOWN")) for x in generation_records})
           model_label=" + ".join(actual_providers) if actual_providers else "UNKNOWN"
-          report={"status":"TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED","topic":topic,"model":model_label,
-            "providers":actual_providers,"shots_generated":len(generation_records),"shot_records":generation_records,"duration_seconds":duration,
-            "dimensions":"720x1280","fps":v["r_frame_rate"],"video_codec":v["codec_name"],"audio_codec":a["codec_name"],
-            "bytes":int(p["format"]["size"]),"audio":"native LTX shot audio + English narration + original synthesized score",
-            "continuity":"each shot conditioned on final frame of previous shot","elapsed_seconds":round(time.time()-start,2),
+          report={"status":"WAITING_FOR_APPROVED_NARRATION","topic":topic,"model":model_label,
+            "providers":actual_providers,"shots_generated":len(generation_records),"shot_records":generation_records,
+            "duration_seconds":duration,"dimensions":"720x1280","fps":v["r_frame_rate"],
+            "video_codec":v["codec_name"],"audio_codec":None,"bytes":int(p["format"]["size"]),
+            "audio_status":"NO_AUDIO_MUXED; HUMAN_PERFORMANCE_REQUIRED",
+            "continuity":"each shot conditioned on final frame of previous shot",
+            "elapsed_seconds":round(time.time()-start,2),
             "script_model":"Cloudflare Workers AI @cf/meta/llama-3.3-70b-instruct-fp8-fast",
             "research_status":research_brief.get("status"),"research_source_count":len(research_sources),
             "research_brief_sha256":research_brief.get("content_sha256"),
             "fact_check_status":"HUMAN_REVIEW_REQUIRED","fact_check_checklist":research_brief.get("human_review_checklist",[]),
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
-            "caption_style":"16px equivalent with 64px side margins and 150px bottom safe-area margin",
             "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
-            "visual_review":"mandatory human review; technical success is not publication approval"}
+            "publication_approval":False,
+            "publication_blockers":["visual model/output rights review is incomplete","approved human narration and consent record are required","human factual and visual review is required"],
+            "visual_review":"visual-only preview; mandatory human review; not a publishable Short"}
           (out/"production_report.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           PY
@@ -729,13 +712,11 @@ jobs:
         with:
           name: ltx25-multishot-short
           path: |
-            output/final_short.mp4
-            output/ltx_native_assembly.mp4
+            output/visual_preview.mp4
             output/character_reference.png
             output/shots/*
-            output/voice.mp3
-            output/original_score.wav
             output/narration.txt
+            output/narration_request.json
             output/script_plan.json
             output/youtube_package.json
             output/production_report.json
