@@ -485,24 +485,32 @@ jobs:
               return str(target)
 
 
+          # Only require account quota when at least one shot actually needs generation.
+          needs_generation=not all(
+              (shots/f"shot_{idx}.mp4").is_file() and (shots/f"shot_{idx}_last_frame.png").is_file()
+              for idx in range(1,len(scenes)+1)
+          )
           hf_token=os.environ.get("HF_TOKEN") or None
-          if not hf_token:
-              raise SystemExit("HF_TOKEN Actions secret is missing. Add a Hugging Face user access token; refusing anonymous ZeroGPU generation.")
-          # Query account-level ZeroGPU quota before spending GPU time.
-          try:
-              from huggingface_hub import get_zero_gpu_quota
-              quota=get_zero_gpu_quota(token=hf_token)
-              resets=quota.resets_at.isoformat() if quota.resets_at else "not scheduled"
-              print(f"Hugging Face ZeroGPU quota: {quota.remaining:.0f}/{quota.base:.0f} GPU-seconds remaining; resets_at={resets}; overquota_used={quota.overquota_used}.",flush=True)
-              if quota.remaining <= 0:
-                  raise SystemExit(f"Hugging Face account ZeroGPU quota is exhausted; reset time: {resets}. Preserving checkpoints and stopping before generation.")
-          except SystemExit:
-              raise
-          except Exception as exc:
-              message=str(exc)
-              if any(code in message for code in ("401","403","billing","read-billing","permission")):
-                  raise SystemExit("HF_TOKEN is valid only if it has billing-usage read permission for the ZeroGPU quota endpoint. Update the token's fine-grained permissions (Billing > Read billing usage and payment method status), then rerun. Details: "+message[:500])
-              raise SystemExit("Could not verify Hugging Face ZeroGPU quota; refusing to spend GPU time without a successful preflight. "+message[:500])
+          if needs_generation:
+              if not hf_token:
+                  raise SystemExit("HF_TOKEN Actions secret is missing. Add a Hugging Face user access token; refusing anonymous ZeroGPU generation.")
+              # Query account-level ZeroGPU quota before spending GPU time.
+              try:
+                  from huggingface_hub import get_zero_gpu_quota
+                  quota=get_zero_gpu_quota(token=hf_token)
+                  resets=quota.resets_at.isoformat() if quota.resets_at else "not scheduled"
+                  print(f"Hugging Face ZeroGPU quota: {quota.remaining:.0f}/{quota.base:.0f} GPU-seconds remaining; resets_at={resets}; overquota_used={quota.overquota_used}.",flush=True)
+                  if quota.remaining <= 0:
+                      raise SystemExit(f"Hugging Face account ZeroGPU quota is exhausted; reset time: {resets}. Preserving checkpoints and stopping before generation.")
+              except SystemExit:
+                  raise
+              except Exception as exc:
+                  message=str(exc)
+                  if any(code in message for code in ("401","403","billing","read-billing","permission")):
+                      raise SystemExit("HF_TOKEN is valid only if it has billing-usage read permission for the ZeroGPU quota endpoint. Update the token's fine-grained permissions (Billing > Read billing usage and payment method status), then rerun. Details: "+message[:500])
+                  raise SystemExit("Could not verify Hugging Face ZeroGPU quota; refusing to spend GPU time without a successful preflight. "+message[:500])
+          else:
+              print("All six topic-matched shots are already present; skipping ZeroGPU quota preflight because no GPU generation is needed.",flush=True)
           client=None
           print("LTX-2.5 client will connect lazily on the first shot; a connection failure will use the free local fallback.",flush=True)
           previous=ref_path
