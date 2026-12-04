@@ -222,10 +222,16 @@ jobs:
                               with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output: output.write("skip_production=true\n")
                               print("Provider quota cooldown is active; automatic retry/rerun skipped until "+retry_after)
                           else:
-                              os.remove(report_path)
+                              # Clear only the cooldown state. Keep shot_records so resumed
+                              # checkpoints retain their original provider/model/prompt provenance.
+                              for key in ("retry_after_utc","blocked_at_shot","reason","error"):
+                                  report.pop(key,None)
+                              report["status"]="CHECKPOINT_READY"
+                              with open(report_path,"w",encoding="utf-8") as handle:
+                                  json.dump(report,handle,indent=2)
                               wait_path="output/quota_wait.json"
                               if os.path.exists(wait_path): os.remove(wait_path)
-                              print("Retry window reached or manually requested: preserving the best shot checkpoint and clearing the old wait marker.")
+                              print("Retry window reached or manually requested: cleared cooldown metadata while preserving shot provenance.")
                   except Exception as exc: print("Could not read prior report:",exc)
           else:
               print("No checkpoint for this topic; starting a clean production run.")
