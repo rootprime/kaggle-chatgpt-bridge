@@ -211,7 +211,7 @@ jobs:
                           and records_by_shot[idx].get("prompt_sha256")
                           for idx in range(1, 7)
                       )
-                      if shot_count>=6 and metadata_complete:
+                      if report.get("status")=="WAITING_FOR_APPROVED_NARRATION" and shot_count>=6 and metadata_complete:
                           with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output: output.write("skip_production=true\n")
                           print("Six topic-matched shots have provider/model/prompt records. Skipping GPU regeneration; downstream provenance and human-approval gates still run.")
                       elif report.get("status")=="WAITING_FOR_QUOTA":
