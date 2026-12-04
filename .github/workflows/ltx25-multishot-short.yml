@@ -181,9 +181,9 @@ jobs:
                           from datetime import datetime, timezone
                           retry_after=report.get("retry_after_utc")
                           cooldown_active=bool(retry_after and datetime.now(timezone.utc)<datetime.fromisoformat(retry_after))
-                          if event=="schedule" and cooldown_active:
+                          if event!="workflow_dispatch" and cooldown_active:
                               with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env: env.write("SKIP_PRODUCTION=true\\n")
-                              print("Provider quota cooldown is active; scheduled retry skipped until "+retry_after)
+                              print("Provider quota cooldown is active; automatic retry/rerun skipped until "+retry_after)
                           else:
                               os.remove(report_path)
                               wait_path="output/quota_wait.json"
