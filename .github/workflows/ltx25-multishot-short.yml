@@ -174,11 +174,20 @@ jobs:
               if latest_aux and latest_aux_time>created:
                   aux_archive,aux_report,aux_topic=latest_aux
                   with zipfile.ZipFile(io.BytesIO(aux_archive)) as z:
-                      for member in z.namelist():
-                          if member.endswith("production_report.json") or member.endswith("quota_wait.json"):
-                              target=os.path.join("output",os.path.basename(member))
-                              with open(target,"wb") as handle: handle.write(z.read(member))
-                  print("Applied the newest provider cooldown metadata without replacing the better shot checkpoint.")
+                      quota_member=next((n for n in z.namelist() if n.endswith("quota_wait.json")),None)
+                      if quota_member:
+                          with open("output/quota_wait.json","wb") as handle:
+                              handle.write(z.read(quota_member))
+                  # Merge only cooldown fields; never overwrite the selected checkpoint's shot records.
+                  report_path="output/production_report.json"
+                  preserved=json.load(open(report_path,encoding="utf-8")) if os.path.exists(report_path) else {}
+                  for key,value in aux_report.items():
+                      if key not in ("shot_records","shots_generated","topic"):
+                          preserved[key]=value
+                  preserved["topic"]=checkpoint_identity
+                  with open(report_path,"w",encoding="utf-8") as handle:
+                      json.dump(preserved,handle,indent=2)
+                  print("Merged newest provider cooldown metadata while preserving checkpoint provenance.")
               if latest_evaluation:
                   evaluation_archive,evaluation_names=latest_evaluation
                   with zipfile.ZipFile(io.BytesIO(evaluation_archive)) as z:
