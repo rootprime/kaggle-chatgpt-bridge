@@ -12,7 +12,7 @@ receipt = {
     "started_utc": datetime.now(timezone.utc).isoformat(),
     "model": "Wan2.2 TI2V 5B FP16 via ComfyUI",
     "task": "image-to-video",
-    "source": "VideoGen approved founder character_reference.png",
+    "source": "approved Founder Base Character reference image embedded by the GitHub workflow",
     "resolution": "480x832",
     "frames": 65,
     "steps": 12,
@@ -50,7 +50,7 @@ def api_json(url, data=None, files=None):
     return r.json()
 
 try:
-    if IMAGE_B64 == "MISSING_IMAGE_DATA":
+    if IMAGE_B64 in ("MISSING_IMAGE_DATA", "__CHARACTER_IMAGE_BASE64__"):
         raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
     import torch
     receipt.update({
@@ -135,14 +135,15 @@ try:
     uploaded=up.json()
     image_name=uploaded["name"]
     prompt = (
-        "A restrained, natural portrait animation of the exact same adult male founder in the input image. "
-        "Preserve his face, eyes, swept-back dark hair, subtle stubble, charcoal jacket, black crew-neck, body proportions "
-        "and premium Japanese anime feature-film rendering. Preserve the original warm technology-library background "
-        "and composition. He remains in place with relaxed shoulders; subtle natural breathing, a small shift of the eyes "
-        "toward the camera, then a very slight head turn and calm confident micro-smile. Keep both hands out of frame. "
-        "Camera is almost locked, with only an extremely subtle slow cinematic push-in. Natural human motion, smooth and "
-        "understated, consistent lighting and facial structure throughout. One continuous shot, no cuts, no holograms, "
-        "no glowing lines, no energy effects, no new objects, no text, no logos."
+        "Animate the exact same adult male founder shown in the supplied reference image. Preserve his identity, "
+        "facial proportions, tousled dark hair, light stubble, confident expression, tailored dark navy three-piece "
+        "suit, crisp white shirt and black tie exactly; do not redesign or replace his wardrobe. Preserve the same "
+        "dark futuristic technology laboratory and blue holographic lighting from the reference image. He looks "
+        "toward a holographic AI-agent interface, slowly raises his right hand into frame and makes one deliberate "
+        "open-palm gesture; the interface responds with a few clean blue light connections. Include visible eye "
+        "tracking, natural finger articulation, subtle breathing and small shoulder movement. The camera makes a "
+        "controlled slow push-in. Premium cinematic anime realism, stable face and anatomy, coherent physical motion, "
+        "one continuous shot, no cuts, no text, no letters, no logos, no watermark."
     )
     negative = "face morphing, different person, changed hairstyle, changed clothing, extra people, duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, abrupt cuts, text, subtitles, watermark, logo, low detail, blurry"
     workflow = {
@@ -153,7 +154,7 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"Wan22ImageToVideoLatent","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
+      "8":{"class_type":"WanImageToVideo","inputs":{"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
       "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["5",0],"negative":["6",0],"latent_image":["8",0],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
