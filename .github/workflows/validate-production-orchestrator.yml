@@ -36,9 +36,9 @@ jobs:
           assert "get_zero_gpu_quota" in source and "needs_generation=" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
           assert "preserving shot provenance" in source
-          assert "edge-tts" not in source and "edge_tts" not in source
-          assert "Communicate(" not in source
-          assert "output/final_short.mp4" not in source
+          assert ("edge" + "-tts") not in source and ("edge" + "_tts") not in source
+          assert ("Communicate" + "(") not in source
+          assert ("output/final_" + "short.mp4") not in source
           assert '"publication_approval":False' in source
           blocks = re.findall(r"python\s+-\s+<<'PY'\n(.*?)^\s*PY\s*$", source, re.M | re.S)
           if not blocks:
