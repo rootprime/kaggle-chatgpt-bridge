@@ -14,6 +14,18 @@ on:
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
       - 'scripts/visual_qc.py'
+  pull_request:
+    paths:
+      - '.github/workflows/orchestrator-lint.yml'
+      - '.github/workflows/ltx25-multishot-short.yml'
+      - '.github/workflows/package-final-shorts.yml'
+      - 'scripts/final_video_qc.py'
+      - 'scripts/research_brief.py'
+      - 'scripts/asset_provenance.py'
+      - 'scripts/visual_qc.py'
+      - 'scripts/evaluation_ledger.py'
+      - 'scripts/script_quality_gate.py'
+      - 'scripts/create_human_review_checklist.py'
   workflow_dispatch:
 
 permissions:
