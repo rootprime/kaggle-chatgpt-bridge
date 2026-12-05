@@ -1,0 +1,115 @@
+name: Kaggle Kernel Resumable Observer
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kaggle-wan22-kernel-observer
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-6
+    steps:
+      - name: Configure Kaggle CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle six
+          mkdir -p "$HOME/.kaggle" diagnostics output
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+
+      - name: Observe existing kernel without resubmitting
+        id: observe
+        shell: bash
+        run: |
+          set +e
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          echo "Observing existing Kaggle kernel: $KERNEL_ID"
+          echo "This workflow never calls 'kaggle kernels push'."
+          kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
+          STATUS_RC=$?
+          echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
+          cat diagnostics/status.txt
+          kaggle kernels logs "$KERNEL_ID" > diagnostics/kaggle-kernel.log 2>&1
+          LOG_RC=$?
+          echo "logs_exit_code=$LOG_RC" >> diagnostics/kaggle-kernel.log
+          echo "=== KAGGLE LOG TAIL ==="
+          tail -c 20000 diagnostics/kaggle-kernel.log || true
+
+          if [ "$STATUS_RC" -ne 0 ]; then
+            echo "Kaggle status query failed; diagnostics retained for the next scheduled check."
+            echo "state=UNKNOWN" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if grep -Eqi 'COMPLETE' diagnostics/status.txt; then
+            echo "state=COMPLETE" >> "$GITHUB_OUTPUT"
+            echo "Kernel completed. Retrieving its existing outputs."
+            kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.log 2>&1
+            OUTPUT_RC=$?
+            echo "output_exit_code=$OUTPUT_RC" >> diagnostics/output-retrieval.log
+            cat diagnostics/output-retrieval.log
+            if [ "$OUTPUT_RC" -ne 0 ]; then
+              echo "Output retrieval failed; next scheduled observer will retry."
+              exit 0
+            fi
+            if [ ! -s output/wan22_founder_i2v_receipt.json ] || [ ! -s output/wan22_founder_i2v.mp4 ]; then
+              echo "Kaggle reports COMPLETE, but the expected receipt/MP4 is missing."
+              echo "state=COMPLETE_MISSING_OUTPUT" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            python - <<'PY'
+          import json, os
+          p="output/wan22_founder_i2v_receipt.json"
+          with open(p) as f: receipt=json.load(f)
+          if receipt.get("status") != "WAN22_FOUNDER_I2V_SUCCESS":
+              raise SystemExit("Receipt is not a success: "+str(receipt.get("status")))
+          size=os.path.getsize("output/wan22_founder_i2v.mp4")
+          if size < 100000:
+              raise SystemExit(f"MP4 is unexpectedly small: {size} bytes")
+          print("SUCCESS: validated MP4",size,"bytes")
+          print(json.dumps(receipt,indent=2))
+          PY
+            echo "state=SUCCESS" >> "$GITHUB_OUTPUT"
+          elif grep -Eqi 'QUEUED|RUNNING|INITIALIZING|PENDING' diagnostics/status.txt; then
+            echo "state=ACTIVE" >> "$GITHUB_OUTPUT"
+            echo "Kernel is still queued/running. No duplicate submission will be made; next scheduled check will observe the same kernel."
+          elif grep -Eqi 'ERROR|CANCEL' diagnostics/status.txt; then
+            echo "state=TERMINAL" >> "$GITHUB_OUTPUT"
+            echo "Kernel entered an error/cancel state. Logs are attached as an artifact."
+          else
+            echo "state=UNKNOWN" >> "$GITHUB_OUTPUT"
+            echo "Unrecognized Kaggle status; preserving raw response for diagnosis."
+          fi
+
+      - name: Upload observer diagnostics and completed video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaggle-kernel-observer-${{ github.run_id }}
+          path: |
+            diagnostics/
+            output/wan22_founder_i2v.mp4
+            output/wan22_founder_i2v_receipt.json
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
