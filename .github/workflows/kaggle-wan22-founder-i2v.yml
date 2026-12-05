@@ -117,16 +117,21 @@ jobs:
             echo "$status"
             if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
             if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
+              echo "Kaggle kernel entered a terminal error/cancel state; collecting any saved output files before failing."
+              kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
               kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+              find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
               cat output/kaggle-kernel.log
               exit 1
             fi
             sleep 30
           done
           if [ "$completed" != "true" ]; then
+            echo "Kaggle kernel did not complete within 90 minutes; collecting any saved outputs and logs."
+            kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
+            find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
             cat output/kaggle-kernel.log
-            echo "Kaggle kernel did not complete within 90 minutes."
             exit 1
           fi
 
