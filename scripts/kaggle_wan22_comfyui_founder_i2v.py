@@ -171,18 +171,54 @@ try:
     receipt.update({"status":"GENERATING","prompt_id":prompt_id,"comfyui_local_only":True})
     save()
     history=None
-    for _ in range(240):
+    last_log_emit=0
+    for poll_index in range(240):
         time.sleep(15)
-        h=requests.get(base_url+"/history/"+prompt_id,timeout=30)
-        h.raise_for_status()
-        data=h.json()
+        # Detect a dead ComfyUI process before issuing another API request.
+        exit_code=proc.poll()
+        if exit_code is not None:
+            log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
+            try: gpu_diag=subprocess.check_output(["nvidia-smi"],text=True,stderr=subprocess.STDOUT,timeout=15)
+            except Exception as gpu_error: gpu_diag=repr(gpu_error)
+            receipt.update({"status":"COMFYUI_PROCESS_EXITED","comfyui_exit_code":exit_code,"comfyui_log_tail":log_tail,"gpu_diagnostics":gpu_diag})
+            save()
+            print("COMFYUI_PROCESS_EXITED_DIAGNOSTICS="+json.dumps({"exit_code":exit_code,"log_tail":log_tail[-12000:],"gpu":gpu_diag},ensure_ascii=False),flush=True)
+            raise RuntimeError(f"ComfyUI exited during generation with code {exit_code}.")
+        try:
+            h=requests.get(base_url+"/history/"+prompt_id,timeout=30)
+            h.raise_for_status()
+            data=h.json()
+        except requests.RequestException as api_error:
+            if proc.poll() is not None:
+                continue
+            receipt["last_comfyui_api_error"]=repr(api_error)
+            if poll_index % 8 == 0:
+                print("COMFYUI_API_RETRY="+repr(api_error),flush=True)
+            continue
         if prompt_id in data:
             history=data[prompt_id]
             if history.get("status",{}).get("completed"):
                 break
             if history.get("status",{}).get("status_str")=="error":
-                raise RuntimeError(json.dumps(history.get("status"),default=str)[:4000])
+                status_diag=history.get("status",{})
+                log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
+                receipt.update({"status":"COMFYUI_GENERATION_ERROR","comfyui_status":status_diag,"comfyui_log_tail":log_tail})
+                save()
+                print("COMFYUI_GENERATION_ERROR_DIAGNOSTICS="+json.dumps({"status":status_diag,"log_tail":log_tail[-12000:]},ensure_ascii=False),flush=True)
+                raise RuntimeError(json.dumps(status_diag,default=str)[:4000])
+        # Emit a rolling log tail into Kaggle's captured kernel log every two minutes.
+        if poll_index % 8 == 0 and (OUT/"comfyui.log").exists():
+            try:
+                log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-5000:]
+                if log_tail and len(log_tail)>last_log_emit:
+                    print("COMFYUI_ROLLING_LOG_TAIL="+log_tail[-5000:],flush=True)
+                    last_log_emit=len(log_tail)
+            except Exception: pass
     if not history:
+        log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
+        receipt.update({"status":"GENERATION_TIMEOUT","comfyui_log_tail":log_tail})
+        save()
+        print("COMFYUI_GENERATION_TIMEOUT_LOG="+log_tail[-12000:],flush=True)
         raise RuntimeError("Generation did not finish within 60 minutes.")
     outputs=history.get("outputs",{})
     video_meta=None
@@ -217,8 +253,16 @@ try:
     save()
     print(json.dumps(receipt,indent=2),flush=True)
 except Exception as e:
-    receipt.update({"status":"FAILED","error":repr(e),"traceback":traceback.format_exc(),"finished_utc":datetime.now(timezone.utc).isoformat()})
+    extra={}
+    try:
+        if (OUT/"comfyui.log").exists():
+            extra["comfyui_log_tail"]=(OUT/"comfyui.log").read_text(errors="replace")[-24000:]
+    except Exception as log_error: extra["comfyui_log_read_error"]=repr(log_error)
+    try: extra["gpu_diagnostics"]=subprocess.check_output(["nvidia-smi"],text=True,stderr=subprocess.STDOUT,timeout=15)
+    except Exception as gpu_error: extra["gpu_diagnostics_error"]=repr(gpu_error)
+    receipt.update({"status":"FAILED","error":repr(e),"traceback":traceback.format_exc(),"finished_utc":datetime.now(timezone.utc).isoformat(),**extra})
     save()
+    print("FINAL_FAILURE_DIAGNOSTICS="+json.dumps({"error":repr(e),"comfyui_log_tail":extra.get("comfyui_log_tail","")[-12000:],"gpu":extra.get("gpu_diagnostics",extra.get("gpu_diagnostics_error"))},ensure_ascii=False),flush=True)
     print(json.dumps(receipt,indent=2),flush=True)
     raise
 finally:
