@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
+  issues:
+    types: [opened]
 
 permissions:
   actions: write
@@ -15,13 +17,14 @@ concurrency:
 
 jobs:
   monitor:
+    if: github.event_name != 'issues' || (github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[START TEMP PRODUCTION MONITOR]'))
     runs-on: ubuntu-latest
     steps:
       - name: Check production run and notify when terminal
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TARGET_RUN_ID: "47441802695"
+          TARGET_RUN_ID: "47458613983"
           TRACKING_ISSUE: "116"
         shell: bash
         run: |
