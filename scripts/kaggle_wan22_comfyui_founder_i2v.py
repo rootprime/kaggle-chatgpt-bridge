@@ -14,9 +14,14 @@ receipt = {
     "task": "image-to-video",
     "source": "approved Founder Base Character reference image embedded by the GitHub workflow",
     "resolution": "480x832",
-    "frames": 65,
+    "decode_mode": "temporal+spatial tiled CPU VAE",
+    "vae_tile_size": 256,
+    "vae_overlap": 64,
+    "vae_temporal_size": 16,
+    "vae_temporal_overlap": 4,
+    "frames": 33,
     "steps": 12,
-    "fps": 24,
+    "fps": 8,
     "public_tunnel": False,
 }
 def save():
@@ -154,10 +159,10 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":65,"batch_size":1}},
+      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":33,"batch_size":1}},
       "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["8",0],"negative":["8",1],"latent_image":["8",2],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
-      "10":{"class_type":"VAEDecode","inputs":{"samples":["9",0],"vae":["3",0]}},
-      "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":24}},
+      "10":{"class_type":"VAEDecodeTiled","inputs":{"samples":["9",0],"vae":["3",0],"tile_size":256,"overlap":64,"temporal_size":16,"temporal_overlap":4}},
+      "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":8}},
       "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"auto","codec":"auto"}}
     }
     submitted=requests.post(base_url+"/prompt",json={"prompt":workflow},timeout=120)
@@ -172,15 +177,42 @@ try:
     save()
     history=None
     last_log_emit=0
+    memory_samples=[]
+    def memory_snapshot():
+        snap={"utc":datetime.now(timezone.utc).isoformat()}
+        try:
+            vals={}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                if line.startswith(("MemTotal:","MemAvailable:","MemFree:","SwapFree:")):
+                    k,v=line.split(":",1); vals[k]=int(v.strip().split()[0])
+            snap["meminfo_kib"]=vals
+        except Exception as mem_error: snap["meminfo_error"]=repr(mem_error)
+        try:
+            for cg in Path("/proc/self/cgroup").read_text().splitlines():
+                if "::" in cg:
+                    rel=cg.split("::",1)[1].lstrip("/")
+                    base=Path("/sys/fs/cgroup")/rel
+                    for name in ("memory.current","memory.max","memory.events"):
+                        p=base/name
+                        if p.exists(): snap[name]=p.read_text().strip()
+                    break
+        except Exception as cg_error: snap["cgroup_error"]=repr(cg_error)
+        return snap
     for poll_index in range(240):
         time.sleep(15)
+        mem=memory_snapshot()
+        memory_samples.append(mem)
+        if len(memory_samples)>20: memory_samples=memory_samples[-20:]
+        if poll_index % 4 == 0:
+            receipt["host_memory_recent"]=memory_samples[-5:]
+            save()
         # Detect a dead ComfyUI process before issuing another API request.
         exit_code=proc.poll()
         if exit_code is not None:
             log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
             try: gpu_diag=subprocess.check_output(["nvidia-smi"],text=True,stderr=subprocess.STDOUT,timeout=15)
             except Exception as gpu_error: gpu_diag=repr(gpu_error)
-            receipt.update({"status":"COMFYUI_PROCESS_EXITED","comfyui_exit_code":exit_code,"comfyui_log_tail":log_tail,"gpu_diagnostics":gpu_diag})
+            receipt.update({"status":"COMFYUI_PROCESS_EXITED","comfyui_exit_code":exit_code,"comfyui_log_tail":log_tail,"gpu_diagnostics":gpu_diag,"host_memory_recent":memory_samples[-20:]})
             save()
             print("COMFYUI_PROCESS_EXITED_DIAGNOSTICS="+json.dumps({"exit_code":exit_code,"log_tail":log_tail[-12000:],"gpu":gpu_diag},ensure_ascii=False),flush=True)
             raise RuntimeError(f"ComfyUI exited during generation with code {exit_code}.")
@@ -248,7 +280,7 @@ try:
       "output":"wan22_founder_i2v.mp4",
       "output_bytes":final.stat().st_size,
       "ffprobe":json.loads(probe),
-      "note":"Single controlled I2V sample; requires visual review for identity fidelity."
+      "note":"Low-memory tiled-VAE smoke test; 33 frames at 8fps; requires visual review for identity fidelity."
     })
     save()
     print(json.dumps(receipt,indent=2),flush=True)
