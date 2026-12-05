@@ -214,6 +214,32 @@ jobs:
                   with open(report_path,"w",encoding="utf-8") as handle:
                       json.dump(preserved,handle,indent=2)
                   print("Merged newest provider cooldown metadata while preserving checkpoint provenance.")
+              # Normalize the selected checkpoint even when its quota metadata is not newer.
+              # The previous implementation ran this only inside the newer-auxiliary-artifact branch,
+              # leaving complete checkpoints mislabeled WAITING_FOR_QUOTA indefinitely.
+              report_path="output/production_report.json"
+              if shot_count>=6 and os.path.isfile(report_path):
+                  try:
+                      normalized=json.load(open(report_path,encoding="utf-8"))
+                      normalized_records=normalized.get("shot_records",[])
+                      normalized_by_shot={int(item["shot"]):item for item in normalized_records if isinstance(item,dict) and str(item.get("shot","")).isdigit()}
+                      normalized_complete=all(
+                          idx in normalized_by_shot
+                          and normalized_by_shot[idx].get("provider") not in (None,"","UNKNOWN","UNKNOWN_RESTORED_CHECKPOINT")
+                          and normalized_by_shot[idx].get("model") not in (None,"","UNKNOWN")
+                          and normalized_by_shot[idx].get("prompt_sha256")
+                          for idx in range(1,7)
+                      )
+                      preview_path=os.path.join("output","visual_preview.mp4")
+                      if normalized_complete and os.path.isfile(preview_path) and os.path.getsize(preview_path)>100_000:
+                          normalized["status"]="WAITING_FOR_APPROVED_NARRATION"
+                          normalized["shots_generated"]=6
+                          normalized["completed_shots"]=[1,2,3,4,5,6]
+                          with open(report_path,"w",encoding="utf-8") as handle:
+                              json.dump(normalized,handle,indent=2)
+                          print("Normalized complete six-shot checkpoint status independently of auxiliary quota artifact ordering.")
+                  except Exception as exc:
+                      print("Checkpoint status normalization skipped:",exc)
               if latest_evaluation:
                   evaluation_archive,evaluation_names=latest_evaluation
                   with zipfile.ZipFile(io.BytesIO(evaluation_archive)) as z:
