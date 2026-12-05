@@ -189,13 +189,28 @@ jobs:
                       corrected_retry=anchor+provider_delay+timedelta(minutes=8)
                       aux_report["retry_after_utc"]=corrected_retry.isoformat()
                       print("Reconstructed the provider cooldown from its original quota message:",aux_report["retry_after_utc"])
-                  # Merge only cooldown fields; never overwrite the selected checkpoint's shot records.
+                  # Merge quota diagnostics only; never let an older quota state overwrite a complete visual checkpoint.
                   report_path="output/production_report.json"
                   preserved=json.load(open(report_path,encoding="utf-8")) if os.path.exists(report_path) else {}
-                  for key,value in aux_report.items():
-                      if key not in ("shot_records","shots_generated","topic"):
-                          preserved[key]=value
+                  for key in ("retry_after_utc","blocked_at_shot","reason","error","human_review_required"):
+                      if key in aux_report:
+                          preserved[key]=aux_report[key]
                   preserved["topic"]=checkpoint_identity
+                  restored_records=preserved.get("shot_records",[])
+                  restored_by_shot={int(item["shot"]):item for item in restored_records if isinstance(item,dict) and str(item.get("shot","")).isdigit()}
+                  restored_metadata_complete=all(
+                      idx in restored_by_shot
+                      and restored_by_shot[idx].get("provider") not in (None,"","UNKNOWN","UNKNOWN_RESTORED_CHECKPOINT")
+                      and restored_by_shot[idx].get("model") not in (None,"","UNKNOWN")
+                      and restored_by_shot[idx].get("prompt_sha256")
+                      for idx in range(1,7)
+                  )
+                  restored_preview=os.path.join("output","visual_preview.mp4")
+                  if shot_count>=6 and restored_metadata_complete and os.path.isfile(restored_preview) and os.path.getsize(restored_preview)>100_000:
+                      preserved["status"]="WAITING_FOR_APPROVED_NARRATION"
+                      preserved["shots_generated"]=6
+                      preserved["completed_shots"]=[1,2,3,4,5,6]
+                      print("Complete six-shot visual checkpoint retained; stale quota status cannot downgrade it.")
                   with open(report_path,"w",encoding="utf-8") as handle:
                       json.dump(preserved,handle,indent=2)
                   print("Merged newest provider cooldown metadata while preserving checkpoint provenance.")
