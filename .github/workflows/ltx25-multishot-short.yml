@@ -178,6 +178,17 @@ jobs:
                       if quota_member:
                           with open("output/quota_wait.json","wb") as handle:
                               handle.write(z.read(quota_member))
+                  # Reconstruct provider cooldowns from the original relative wait in older checkpoints.
+                  provider_error=str(aux_report.get("error",""))
+                  provider_wait=re.search(r"try again in\\s+(?:(\\d+):)?(\\d{1,2}):(\\d{2})",provider_error,flags=re.I)
+                  if provider_wait:
+                      from datetime import datetime, timedelta, timezone
+                      anchor=datetime.fromisoformat(latest_aux_time.replace("Z","+00:00"))
+                      provider_delay=timedelta(hours=int(provider_wait.group(1) or 0),
+                          minutes=int(provider_wait.group(2)),seconds=int(provider_wait.group(3)))
+                      corrected_retry=anchor+provider_delay+timedelta(minutes=8)
+                      aux_report["retry_after_utc"]=corrected_retry.isoformat()
+                      print("Reconstructed the provider cooldown from its original quota message:",aux_report["retry_after_utc"])
                   # Merge only cooldown fields; never overwrite the selected checkpoint's shot records.
                   report_path="output/production_report.json"
                   preserved=json.load(open(report_path,encoding="utf-8")) if os.path.exists(report_path) else {}
