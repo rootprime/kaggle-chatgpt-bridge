@@ -730,6 +730,46 @@ jobs:
       - name: Update persistent evaluation memory
         if: always()
         run: python scripts/evaluation_ledger.py --root output --run-id "$CURRENT_RUN_ID"
+      - name: Classify artifact as production video or diagnostics only
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          out=Path("output")
+          report_path=out/"production_report.json"
+          try:
+              report=json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+          except Exception as exc:
+              report={"status":"REPORT_UNREADABLE","error":repr(exc)}
+          preview=out/"visual_preview.mp4"
+          shots=out/"shots"
+          shot_records=[]
+          missing=[]
+          for index in range(1,7):
+              path=shots/f"shot_{index}.mp4"
+              if path.is_file() and path.stat().st_size>100_000:
+                  shot_records.append({"shot":index,"path":str(path),"bytes":path.stat().st_size})
+              else:
+                  missing.append(index)
+          preview_valid=preview.is_file() and preview.stat().st_size>100_000
+          ready=preview_valid and not missing and report.get("status")=="WAITING_FOR_APPROVED_NARRATION"
+          status={
+              "schema_version":1,
+              "artifact_class":"PRODUCTION_VIDEO_AND_EVIDENCE" if ready else "DIAGNOSTICS_ONLY",
+              "production_video_ready":bool(ready),
+              "visual_preview":{"path":str(preview),"exists":preview.is_file(),"bytes":preview.stat().st_size if preview.is_file() else 0},
+              "expected_shots":6,
+              "validated_shots":shot_records,
+              "missing_or_too_small_shots":missing,
+              "production_report_status":report.get("status","MISSING"),
+              "publication_approval":False,
+              "note":"Artifact upload success is not proof of video generation. Only PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; narration, rights and human review remain separate gates."
+          }
+          out.mkdir(parents=True,exist_ok=True)
+          (out/"artifact_status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
+          print(json.dumps(status,indent=2))
+          PY
       - name: Upload finished Short and quality evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -737,6 +777,7 @@ jobs:
           name: ltx25-multishot-short
           path: |
             output/visual_preview.mp4
+            output/artifact_status.json
             output/character_reference.png
             output/shots/*
             output/narration.txt
