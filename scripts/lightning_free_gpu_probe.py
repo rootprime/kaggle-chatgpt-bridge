@@ -6,7 +6,6 @@ interruptible T4 Studio for at most 120 seconds, checks the GPU, then stops it.
 from __future__ import annotations
 
 import os
-import sys
 from lightning_sdk import Machine, Studio
 
 
