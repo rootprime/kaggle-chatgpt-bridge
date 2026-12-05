@@ -612,13 +612,24 @@ jobs:
                           reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
                           from datetime import datetime, timedelta, timezone
                           retry_minutes=360 if quota_error else 30
-                          retry_after=datetime.now(timezone.utc)+timedelta(minutes=retry_minutes)
+                          # Respect the provider's explicit cooldown instead of assuming six hours.
+                          wait_match=re.search(r"try again in\s+(?:(\d+):)?(\d{1,2}):(\d{2})",message,flags=re.I)
+                          if quota_error and wait_match:
+                              wait_hours=int(wait_match.group(1) or 0)
+                              wait_minutes=int(wait_match.group(2))
+                              wait_seconds=int(wait_match.group(3))
+                              retry_after=datetime.now(timezone.utc)+timedelta(hours=wait_hours,minutes=wait_minutes,seconds=wait_seconds)+timedelta(minutes=5)
+                          else:
+                              retry_after=datetime.now(timezone.utc)+timedelta(minutes=retry_minutes)
                           retry_after_text=retry_after.isoformat()
                           save_recovery_state("WAITING_FOR_QUOTA",blocked_at_shot=idx,error=message)
                           wait_report={
                               "status":"WAITING_FOR_QUOTA","topic":topic,
                               "retry_after_utc":retry_after_text,"blocked_at_shot":idx,
-                              "completed_shots":sorted(set(completed)),"reason":reason,
+                              "completed_shots":sorted(set(completed)),
+                              "shots_generated":len(generation_records),
+                              "shot_records":generation_records,
+                              "reason":reason,
                               "error":message[:1200],"human_review_required":True,
                               "publication_approval":False,
                               "note":"No text-card fallback is permitted for cinematic production; completed shot checkpoints are preserved."
