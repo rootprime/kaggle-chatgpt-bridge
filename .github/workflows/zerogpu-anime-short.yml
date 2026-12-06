@@ -67,7 +67,7 @@ jobs:
           from gradio_client import Client, handle_file
 
           raw_topic = os.environ["TOPIC"].strip()
-topic = raw_topic.splitlines()[0].strip().removeprefix("[GENERATE SHORT]").strip(" —-:")
+          topic = raw_topic.splitlines()[0].strip().removeprefix("[GENERATE SHORT]").strip(" —-:")
           token = None  # Deliberately anonymous: use the public unauthenticated ZeroGPU allowance
           report = {
               "provider": "Hugging Face ZeroGPU",
