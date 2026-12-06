@@ -116,7 +116,7 @@ jobs:
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
           for i in $(seq 1 690); do
-            echo "Kaggle status check $i/180 (polling every 30 seconds; six-shot run may take several hours)"
+            echo "Kaggle status check $i/690 (polling every 30 seconds; six-shot run may take several hours)"
             status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
             echo "$status"
             if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
