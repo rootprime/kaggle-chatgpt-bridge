@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'A lone android discovers a forgotten garden beneath a neon city' }}
     steps:
       - name: Checkout
@@ -44,7 +43,7 @@ jobs:
           from gradio_client import Client, handle_file
 
           topic = os.environ["TOPIC"].strip()
-          token = os.environ.get("HF_TOKEN") or None
+          token = None  # Deliberately anonymous: use the public unauthenticated ZeroGPU allowance
           report = {
               "provider": "Hugging Face ZeroGPU",
               "space": "Lightricks/LTX-2-3",
@@ -85,7 +84,7 @@ jobs:
           previous_frame = None
           started = time.time()
 
-          for idx, (label, scene_prompt) in enumerate(scene_specs, 1):
+          for idx, (label, scene_prompt) in enumerate(scene_specs[:1], 1):
               print(f"\n=== Scene {idx}/3: {label} ===", flush=True)
               image_input = handle_file(previous_frame) if previous_frame else None
               result = client.predict(
@@ -124,6 +123,18 @@ jobs:
                   "seed": returned_seed, "continuity_frame": frame_path
               })
               Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+
+          # Anonymous ZeroGPU has a much smaller allowance. Use it for one real
+          # motion-generation proof in parallel with the full Kaggle attempt;
+          # do not pretend one shot is a completed multi-scene Short.
+          report.update({
+              "status": "ANONYMOUS_SINGLE_SCENE_PROOF",
+              "authentication": "none",
+              "note": "Unauthenticated ZeroGPU allowance is limited; this artifact is one generated motion scene, not a finished multi-scene Short."
+          })
+          Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+          print(json.dumps(report, indent=2))
+          raise SystemExit(0)
 
           # Concatenate the three generated shots, preserving the model's audio.
           concat_file = Path("output/concat.txt")
