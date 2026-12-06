@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       shot_count:
-        description: "Run two connected shots for continuity validation, or all six for production"
+        description: "Run the full six-shot production sequence, or two shots for diagnostics"
         required: true
         type: choice
         options:
           - "2"
           - "6"
-        default: "2"
+        default: "6"
   issues:
     types: [opened]
   pull_request:
@@ -30,7 +30,7 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
       KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-7
-      WAN22_SHOT_LIMIT: ${{ inputs.shot_count || '2' }}
+      WAN22_SHOT_LIMIT: ${{ inputs.shot_count || '6' }}
 
     steps:
       - name: Checkout
