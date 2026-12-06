@@ -263,7 +263,15 @@ try:
         except Exception:
             gpu_line = "unavailable"
         current_log_size = (OUT/"comfyui.log").stat().st_size if (OUT/"comfyui.log").exists() else 0
-        progress_signature = json.dumps({"queue_remaining": queue_remaining, "gpu": gpu_line, "log_size": current_log_size}, sort_keys=True)
+        active_history = data.get(prompt_id, {}) if isinstance(data, dict) else {}
+        active_status = active_history.get("status", {}) if isinstance(active_history, dict) else {}
+        progress_signature = json.dumps({
+            "queue_remaining": queue_remaining,
+            "log_size": current_log_size,
+            "status_str": active_status.get("status_str"),
+            "completed": active_status.get("completed"),
+            "status_message_count": len(active_status.get("messages", [])) if isinstance(active_status.get("messages"), list) else None,
+        }, sort_keys=True)
         if progress_signature != last_progress_signature:
             last_progress_signature = progress_signature
             last_progress_change = time.monotonic()
