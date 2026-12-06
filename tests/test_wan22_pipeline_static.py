@@ -21,6 +21,9 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('previous_final = final_frame', source)
         self.assertIn('ref_pad_image', source)
         self.assertIn('WAN22_SIX_SHOT_SUCCESS', source)
+        self.assertIn('WAN22_TWO_SHOT_CONTINUITY_SUCCESS', source)
+        self.assertIn('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))', source)
+        self.assertIn('for shot in SHOTS[:SHOT_LIMIT]', source)
 
     def test_runtime_uses_dataset_cache_and_no_weight_download_calls(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
