@@ -42,6 +42,7 @@ jobs:
           import os, io, zipfile, requests
           from pathlib import Path
           from PIL import Image
+          Path("output").mkdir(parents=True, exist_ok=True)
           url="https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15480863317/zip"
           r=requests.get(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"},timeout=120)
           r.raise_for_status()
