@@ -97,7 +97,7 @@ jobs:
           print("WAN22_SHOT_LIMIT", os.environ.get("WAN22_SHOT_LIMIT", "2"))
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"chatgpt bridge wan22 six shot founder pipeline",
+            "title":"chatgpt bridge wan22 founder i2v 7",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
@@ -124,7 +124,6 @@ jobs:
           from pathlib import Path
           p=Path("kernel/kernel-metadata.json")
           metadata=json.loads(p.read_text())
-          metadata["title"]="chatgpt bridge wan22 " + os.environ.get("WAN22_SHOT_LIMIT","2") + " shot continuity"
           p.write_text(json.dumps(metadata,indent=2))
           script=Path("kernel/main.py")
           content=script.read_text()
