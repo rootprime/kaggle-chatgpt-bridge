@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "*/15 * * * *"
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
@@ -14,6 +16,7 @@ concurrency:
 
 jobs:
   observe:
+    if: github.event_name != 'issues' || (github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE OBSERVE]'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
