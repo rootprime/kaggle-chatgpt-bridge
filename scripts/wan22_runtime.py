@@ -198,7 +198,6 @@ def publish_checkpoint_dataset(output_dir: Path, receipt_path: Path, shot_number
         "title": "Wan22 Six Shot Checkpoints",
         "id": CHECKPOINT_DATASET_ID,
         "licenses": [{"name": "other"}],
-        "isPrivate": True,
         "subtitle": "Private resumable intermediate video and final-frame checkpoints",
     }
     (staging / "dataset-metadata.json").write_text(json.dumps(metadata, indent=2))
