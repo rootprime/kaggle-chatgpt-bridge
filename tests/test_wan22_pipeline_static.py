@@ -48,6 +48,13 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('manifest.json', helper)
         self.assertIn('sha256', helper)
         self.assertIn('No network download was attempted', helper)
+        self.assertIn('restore_checkpoint_dataset', helper)
+        self.assertIn('publish_checkpoint_dataset', helper)
+        self.assertIn('KAGGLE_USERNAME', helper)
+        self.assertIn('KAGGLE_KEY', helper)
+        self.assertIn('isPrivate', helper)
+        self.assertIn('checkpoint-manifest.json', helper)
+        self.assertIn('publish_checkpoint_dataset(OUT, REPORT, number)', (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text())
 
 
 if __name__ == "__main__":
