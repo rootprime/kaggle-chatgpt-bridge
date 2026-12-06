@@ -1,0 +1,36 @@
+name: Wan 2.2 static validation
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/kaggle-wan22-*.yml"
+      - ".github/workflows/wan22-static-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile runtime and execute static tests
+        run: |
+          python -m py_compile scripts/wan22_runtime.py scripts/kaggle_wan22_comfyui_founder_i2v.py
+          python -m unittest discover -s tests -p "test_wan22_pipeline_static.py" -v
+      - name: Verify workflow YAML syntax
+        run: |
+          python -m pip install pyyaml
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          for path in Path(".github/workflows").glob("*wan22*.yml"):
+              yaml.safe_load(path.read_text())
+              print("YAML_OK", path)
+          PY
