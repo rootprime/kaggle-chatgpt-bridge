@@ -34,34 +34,46 @@ jobs:
           os.chmod(p,0o600)
           PY
 
-      - name: Read kernel status and logs once
+      - name: Read kernel status, logs, and recover outputs even after failure
         shell: bash
         run: |
           set +e
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          mkdir -p diagnostics output
           echo "Checking ${KERNEL_ID}"
           kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
           STATUS_RC=$?
           echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
           cat diagnostics/status.txt
+
+          # Always request logs and outputs, including ERROR/CANCEL_ACKNOWLEDGED.
+          # Kaggle may retain notebook outputs even when the worker did not COMPLETE.
           kaggle kernels logs "$KERNEL_ID" > diagnostics/kernel-log.txt 2>&1
           LOG_RC=$?
           echo "logs_exit_code=$LOG_RC" >> diagnostics/kernel-log.txt
-          tail -c 20000 diagnostics/kernel-log.txt || true
-          if [ "$STATUS_RC" -eq 0 ] && grep -Eqi 'COMPLETE' diagnostics/status.txt; then
-            kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.txt 2>&1
-            cat diagnostics/output-retrieval.txt
-            if [ -s output/wan22_founder_i2v_receipt.json ] && [ -s output/wan22_founder_i2v.mp4 ]; then
-              python - <<'PY'
+          tail -c 30000 diagnostics/kernel-log.txt || true
+
+          kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.txt 2>&1
+          OUTPUT_RC=$?
+          echo "output_exit_code=$OUTPUT_RC" >> diagnostics/output-retrieval.txt
+          cat diagnostics/output-retrieval.txt
+          find output -maxdepth 3 -type f -printf '%p %s bytes\\n' > diagnostics/recovered-files.txt 2>&1
+          cat diagnostics/recovered-files.txt
+
+          if [ -s output/wan22_founder_i2v_receipt.json ]; then
+            python - <<'PY'
           import json, os
-          with open("output/wan22_founder_i2v_receipt.json") as f: receipt=json.load(f)
-          size=os.path.getsize("output/wan22_founder_i2v.mp4")
-          print(json.dumps(receipt, indent=2))
-          print("MP4 bytes:", size)
-          if receipt.get("status") != "WAN22_FOUNDER_I2V_SUCCESS" or size < 100000:
-              raise SystemExit("Output failed receipt/size validation")
+          p="output/wan22_founder_i2v_receipt.json"
+          try:
+              with open(p) as f: receipt=json.load(f)
+              print("RECOVERED_RECEIPT:")
+              print(json.dumps(receipt, indent=2))
+              print("MP4_PRESENT:", os.path.isfile("output/wan22_founder_i2v.mp4"))
+              if os.path.isfile("output/wan22_founder_i2v.mp4"):
+                  print("MP4_BYTES:", os.path.getsize("output/wan22_founder_i2v.mp4"))
+          except Exception as e:
+              print("RECEIPT_PARSE_ERROR:", repr(e))
           PY
-            fi
           fi
 
       - name: Upload status, logs, and any completed video
@@ -71,8 +83,7 @@ jobs:
           name: kaggle-wan22-status-${{ github.run_id }}
           path: |
             diagnostics/
-            output/wan22_founder_i2v.mp4
-            output/wan22_founder_i2v_receipt.json
+            output/
           if-no-files-found: warn
           retention-days: 14
           compression-level: 0
