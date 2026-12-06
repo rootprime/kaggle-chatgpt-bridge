@@ -10,6 +10,9 @@ import hashlib
 import json
 import os
 import time
+import shutil
+import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 from datetime import datetime, timezone
@@ -92,6 +95,104 @@ def mount_model_cache(model_base: Path) -> dict:
         }
     return {"dataset_root": str(dataset_root), "files": result}
 
+
+CHECKPOINT_DATASET_ID = "hrootwe/wan22-six-shot-checkpoints"
+
+
+def _configure_kaggle_cli() -> None:
+    """Configure Kaggle CLI from Kaggle Secrets; never print credentials."""
+    try:
+        from kaggle_secrets import UserSecretsClient
+        client = UserSecretsClient()
+        username = client.get_secret("KAGGLE_USERNAME").strip()
+        key = client.get_secret("KAGGLE_KEY").strip()
+    except Exception as exc:
+        raise RuntimeError(
+            "Durable shot checkpoints require Kaggle Secrets KAGGLE_USERNAME and KAGGLE_KEY."
+        ) from exc
+    if not username or not key:
+        raise RuntimeError("Kaggle Secrets KAGGLE_USERNAME and KAGGLE_KEY must both be configured.")
+    config_dir = Path.home() / ".kaggle"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_path = config_dir / "kaggle.json"
+    config_path.write_text(json.dumps({"username": username, "key": key}))
+    config_path.chmod(0o600)
+    if shutil.which("kaggle") is None:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "kaggle"],
+            check=True, timeout=300,
+        )
+
+
+def _dataset_exists() -> bool:
+    result = subprocess.run(
+        ["kaggle", "datasets", "list", "-s", "wan22-six-shot-checkpoints"],
+        text=True, capture_output=True, timeout=120,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Could not query Kaggle checkpoint Dataset: " + result.stderr[-3000:])
+    return CHECKPOINT_DATASET_ID.lower() in (result.stdout + result.stderr).lower()
+
+
+def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
+    """Restore shot MP4s, final frames and receipt from the private Dataset."""
+    _configure_kaggle_cli()
+    if not _dataset_exists():
+        print("CHECKPOINT_DATASET_EMPTY; first production run will create it.", flush=True)
+        return {"dataset": CHECKPOINT_DATASET_ID, "restored_shots": [], "created": False}
+    staging = output_dir / ".checkpoint_restore"
+    staging.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        ["kaggle", "datasets", "download", "-d", CHECKPOINT_DATASET_ID, "-p", str(staging), "--unzip", "--force"],
+        text=True, capture_output=True, timeout=600,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Could not restore durable shot checkpoints: " + result.stderr[-5000:])
+    restored = []
+    for source in staging.glob("shot_*"):
+        if source.is_file() and source.stat().st_size > 0:
+            target = output_dir / source.name
+            if not target.exists() or target.stat().st_size != source.stat().st_size:
+                shutil.copy2(source, target)
+            if source.name.endswith(".mp4") and source.stat().st_size > 100_000:
+                restored.append(source.name)
+    saved_receipt = staging / receipt_path.name
+    if saved_receipt.is_file():
+        shutil.copy2(saved_receipt, receipt_path)
+    print("DURABLE_CHECKPOINTS_RESTORED=" + json.dumps(sorted(restored)), flush=True)
+    return {"dataset": CHECKPOINT_DATASET_ID, "restored_shots": sorted(restored), "created": True}
+
+
+def publish_checkpoint_dataset(output_dir: Path, receipt_path: Path, shot_number: int) -> dict:
+    """Version the private checkpoint Dataset after every accepted shot."""
+    _configure_kaggle_cli()
+    staging = output_dir / ".checkpoint_publish"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    for source in list(output_dir.glob("shot_*.mp4")) + list(output_dir.glob("shot_*_final.png")):
+        if source.is_file() and source.stat().st_size > 0:
+            shutil.copy2(source, staging / source.name)
+    shutil.copy2(receipt_path, staging / receipt_path.name)
+    metadata = {
+        "title": "Wan22 Six Shot Checkpoints",
+        "id": CHECKPOINT_DATASET_ID,
+        "licenses": [{"name": "CC0-1.0"}],
+        "isPrivate": True,
+        "subtitle": "Private resumable intermediate video and final-frame checkpoints",
+    }
+    (staging / "dataset-metadata.json").write_text(json.dumps(metadata, indent=2))
+    message = f"Persist accepted shot {shot_number:02d} of six"
+    if _dataset_exists():
+        command = ["kaggle", "datasets", "version", "-p", str(staging), "-m", message, "--dir-mode", "zip"]
+    else:
+        command = ["kaggle", "datasets", "create", "-p", str(staging), "--dir-mode", "zip"]
+    result = subprocess.run(command, text=True, capture_output=True, timeout=1800)
+    if result.returncode != 0:
+        raise RuntimeError("Durable checkpoint Dataset upload failed: " + result.stderr[-6000:])
+    response = {"dataset": CHECKPOINT_DATASET_ID, "shot": shot_number, "uploaded_bytes": sum(p.stat().st_size for p in staging.iterdir() if p.is_file()), "command": command[1:3], "stdout": result.stdout[-2000:]}
+    print("DURABLE_CHECKPOINT_PUBLISHED=" + json.dumps(response), flush=True)
+    return response
 
 def notify(event: str, details: dict) -> dict:
     """Emit a log marker and optionally POST to a configured webhook."""
