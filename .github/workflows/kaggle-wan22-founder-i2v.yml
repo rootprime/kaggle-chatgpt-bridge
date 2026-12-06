@@ -113,26 +113,11 @@ jobs:
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
-          queued_checks=0
           for i in $(seq 1 180); do
-            echo "Kaggle status check $i/180"
+            echo "Kaggle status check $i/180 (polling every 30 seconds; no separate queue cutoff)"
             status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
             echo "$status"
             if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
-            if echo "$status" | grep -Eqi 'QUEUED'; then
-              queued_checks=$((queued_checks + 1))
-              echo "Kernel remains queued for approximately $((queued_checks / 2)) minutes (30-minute queue limit)."
-              if [ "$queued_checks" -ge 60 ]; then
-                echo "Kaggle queue limit reached; collecting diagnostics and exiting without consuming another hour."
-                kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
-                kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
-                find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
-                cat output/kaggle-kernel.log
-                exit 1
-              fi
-            else
-              queued_checks=0
-            fi
             if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
               echo "Kaggle kernel entered a terminal error/cancel state; collecting any saved output files before failing."
               kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
