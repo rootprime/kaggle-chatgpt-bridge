@@ -176,8 +176,10 @@ jobs:
           expected_status="WAN22_SIX_SHOT_SUCCESS" if expected==6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS"
           if r.get("status")!=expected_status:
               raise SystemExit("Wan 2.2 continuity run did not produce a validated output: "+str(r.get("status")))
-          if len([x for x in r.get("shots",[]) if x.get("status")=="SUCCESS"]) != expected:
-              raise SystemExit(f"Receipt does not contain {expected} successful shot checkpoints")
+          requested_ids=set(range(1,expected+1))
+          successful={x.get("shot") for x in r.get("shots",[]) if x.get("status")=="SUCCESS"}
+          if not requested_ids.issubset(successful):
+              raise SystemExit(f"Receipt does not contain successful checkpoints for requested shots {sorted(requested_ids)}")
           p="output/wan22_six_shot_final.mp4" if expected==6 else "output/wan22_2shot_continuity_test.mp4"
           if not os.path.isfile(p) or os.path.getsize(p)<100000:
               raise SystemExit("Final MP4 missing or too small")
