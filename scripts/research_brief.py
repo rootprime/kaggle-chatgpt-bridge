@@ -118,6 +118,51 @@ def arxiv_sources(topic: str) -> list[dict]:
     return found
 
 
+
+
+def official_agent_sources(topic: str) -> list[dict]:
+    """Curated first-party documentation for practical agent business use cases.
+
+    These sources establish capabilities and implementation constraints, not income
+    guarantees, market-size claims, or predictions about 2027.
+    """
+    terms = topic.casefold()
+    if not any(token in terms for token in ("agent", "automation", "earn", "business", "income")):
+        return []
+    return [
+        {
+            "discovery_provider": "OpenAI official documentation",
+            "publisher": "OpenAI",
+            "title": "A Practical Guide to Building AI Agents",
+            "url": "https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/",
+            "source_type": "primary_product_documentation",
+            "excerpt": "Explains agents as systems that manage multi-step workflow execution, use data and action tools, follow instructions and guardrails, and can hand control to a person when needed. Includes examples such as customer-service resolution and report generation.",
+            "topic_relevance": "Supports concrete service examples and the distinction between a chatbot, fixed automation, and an agent.",
+            "verification_rule": "Verify the relevant section in the current first-party guide; do not infer commercial earnings or customer outcomes from capability descriptions.",
+        },
+        {
+            "discovery_provider": "OpenAI official documentation",
+            "publisher": "OpenAI Developers",
+            "title": "Agents SDK",
+            "url": "https://developers.openai.com/api/docs/guides/agents/sdk",
+            "source_type": "primary_product_documentation",
+            "excerpt": "Documents agents that plan and complete tasks using tools, work with other agents, and maintain context across steps; covers orchestration, guardrails, human review, state, and observability.",
+            "topic_relevance": "Supports the build-and-maintain work involved in delivering agent solutions to clients.",
+            "verification_rule": "Verify current SDK features and pricing separately; this documentation does not prove a business model is profitable.",
+        },
+        {
+            "discovery_provider": "n8n official documentation",
+            "publisher": "n8n",
+            "title": "Build and manage AI agents",
+            "url": "https://docs.n8n.io/advanced-ai/intro-tutorial/",
+            "source_type": "primary_product_documentation",
+            "excerpt": "Describes agents using connected tools and workflows to retrieve information, take actions, and coordinate tasks; implementation uses models, instructions, tools, and human oversight.",
+            "topic_relevance": "Supports practical low-code delivery examples such as connecting business systems and automating handoffs.",
+            "verification_rule": "Verify the current documentation path and feature availability; do not present vendor examples as independent evidence of earnings.",
+        },
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--topic", required=True)
@@ -129,7 +174,7 @@ def main() -> int:
 
     sources: list[dict] = []
     errors = []
-    for name, fn in (("Wikipedia", wikipedia_sources), ("Crossref", crossref_sources), ("arXiv", arxiv_sources)):
+    for name, fn in (("Official agent documentation", official_agent_sources), ("Wikipedia", wikipedia_sources), ("Crossref", crossref_sources), ("arXiv", arxiv_sources)):
         try:
             sources.extend(fn(topic))
         except Exception as exc:
@@ -139,7 +184,7 @@ def main() -> int:
     # Deduplicate URLs and retain the strongest records first.
     seen = set()
     unique = []
-    priority = {"scholarly_metadata": 0, "preprint": 1, "tertiary_discovery": 2}
+    priority = {"primary_product_documentation": 0, "scholarly_metadata": 1, "preprint": 2, "tertiary_discovery": 3}
     for source in sorted(sources, key=lambda x: priority.get(x["source_type"], 9)):
         url = source.get("url")
         if url and url not in seen:
@@ -157,6 +202,7 @@ def main() -> int:
         "status": "RESEARCH_DISCOVERY_COMPLETE_HUMAN_FACT_CHECK_REQUIRED",
         "source_count": len(unique),
         "sources": unique[:10],
+        "research_policy": {"preferred_source_types": ["primary_product_documentation", "official_api_documentation"], "tertiary_sources_are_discovery_only": True, "commercial_claims_require_independent_evidence": True, "no_income_guarantees_or_2027_predictions": True},
         "provider_errors": errors,
         "claim_policy": {
             "allow_precise_statistics": False,
