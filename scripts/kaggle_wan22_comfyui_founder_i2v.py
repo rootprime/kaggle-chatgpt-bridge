@@ -19,13 +19,17 @@ receipt = {
     "vae_overlap": 64,
     "vae_temporal_size": 16,
     "vae_temporal_overlap": 4,
-    "frames": 33,
-    "steps": 12,
+    "frames": 17,
+    "steps": 8,
     "fps": 8,
     "public_tunnel": False,
 }
 def save():
     REPORT.write_text(json.dumps(receipt, indent=2))
+def phase(name, **details):
+    receipt.update({"phase": name, "phase_utc": datetime.now(timezone.utc).isoformat(), **details})
+    save()
+    print("PHASE_CHECKPOINT=" + json.dumps({"phase": name, **details}, ensure_ascii=False), flush=True)
 def run(cmd, **kw):
     print("+", " ".join(map(str, cmd[:8])), flush=True)
     subprocess.run(cmd, check=True, **kw)
@@ -79,6 +83,7 @@ try:
     receipt["reference_image"] = {"width": im.width, "height": im.height, "bytes": image_path.stat().st_size}
     save()
 
+    phase("INSTALLING_SYSTEM_DEPENDENCIES")
     run(["apt-get","update","-y"], stdout=subprocess.DEVNULL)
     run(["apt-get","install","-y","ffmpeg"], stdout=subprocess.DEVNULL)
     comfy = Path("/kaggle/working/ComfyUI")
@@ -107,6 +112,7 @@ try:
         "input": comfy/"input",
     }
     for p in paths.values(): p.mkdir(parents=True, exist_ok=True)
+    phase("DOWNLOADING_MODEL_WEIGHTS")
     base = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/"
     download(base+"diffusion_models/wan2.2_ti2v_5B_fp16.safetensors", paths["diffusion_models"]/"wan2.2_ti2v_5B_fp16.safetensors")
     download(base+"vae/wan2.2_vae.safetensors", paths["vae"]/"wan2.2_vae.safetensors")
@@ -118,6 +124,7 @@ try:
     ]}
     save()
 
+    phase("STARTING_COMFYUI")
     port = 8188
     log = open(OUT/"comfyui.log","w")
     proc = subprocess.Popen([sys.executable,"main.py","--listen","127.0.0.1","--port",str(port),"--lowvram","--cpu-vae"],cwd=str(comfy),stdout=log,stderr=subprocess.STDOUT)
@@ -161,12 +168,13 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":33,"batch_size":1}},
-      "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["8",0],"negative":["8",1],"latent_image":["8",2],"seed":20261202,"control_after_generate":"fixed","steps":12,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
+      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":17,"batch_size":1}},
+      "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["8",0],"negative":["8",1],"latent_image":["8",2],"seed":20261202,"control_after_generate":"fixed","steps":8,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecodeTiled","inputs":{"samples":["9",0],"vae":["3",0],"tile_size":256,"overlap":64,"temporal_size":16,"temporal_overlap":4}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":8}},
       "12":{"class_type":"SaveVideo","inputs":{"video":["11",0],"filename_prefix":"wan22_founder_i2v","format":"auto","codec":"auto"}}
     }
+    phase("SUBMITTING_PROMPT")
     submitted=requests.post(base_url+"/prompt",json={"prompt":workflow},timeout=120)
     if not submitted.ok:
         diagnostic = {"http_status": submitted.status_code, "response": submitted.text[:12000], "comfyui_log_tail": (OUT/"comfyui.log").read_text(errors="replace")[-16000:]}
@@ -175,8 +183,7 @@ try:
         print("COMFYUI_PROMPT_REJECTED_DIAGNOSTICS="+json.dumps(diagnostic,ensure_ascii=False),flush=True)
         submitted.raise_for_status()
     prompt_id=submitted.json()["prompt_id"]
-    receipt.update({"status":"GENERATING","prompt_id":prompt_id,"comfyui_local_only":True})
-    save()
+    phase("GENERATING", status="GENERATING", prompt_id=prompt_id, comfyui_local_only=True)
     history=None
     last_log_emit=0
     memory_samples=[]
@@ -250,10 +257,27 @@ try:
             except Exception: pass
     if not history:
         log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
-        receipt.update({"status":"GENERATION_TIMEOUT","comfyui_log_tail":log_tail})
+        try:
+            gpu_diag=subprocess.check_output(["nvidia-smi"],text=True,stderr=subprocess.STDOUT,timeout=15)
+        except Exception as gpu_error:
+            gpu_diag=repr(gpu_error)
+        receipt.update({
+            "status":"GENERATION_TIMEOUT",
+            "finished_utc":datetime.now(timezone.utc).isoformat(),
+            "comfyui_log_tail":log_tail,
+            "gpu_diagnostics":gpu_diag,
+            "host_memory_recent":memory_samples[-20:],
+            "note":"Diagnostic timeout is recorded as a successful notebook execution so Kaggle persists the receipt; this is NOT a successful video generation."
+        })
         save()
-        print("COMFYUI_GENERATION_TIMEOUT_LOG="+log_tail[-12000:],flush=True)
-        raise RuntimeError("Generation did not finish within 60 minutes.")
+        print("COMFYUI_GENERATION_TIMEOUT_DIAGNOSTICS="+json.dumps({
+            "log_tail":log_tail[-12000:],
+            "gpu":gpu_diag,
+            "memory":memory_samples[-5:]
+        },ensure_ascii=False),flush=True)
+        # Exit cleanly so Kaggle persists the receipt and diagnostic files.
+        # The receipt status remains GENERATION_TIMEOUT, never SUCCESS.
+        sys.exit(0)
     outputs=history.get("outputs",{})
     video_meta=None
     for node in outputs.values():
@@ -282,7 +306,7 @@ try:
       "output":"wan22_founder_i2v.mp4",
       "output_bytes":final.stat().st_size,
       "ffprobe":json.loads(probe),
-      "note":"Low-memory tiled-VAE smoke test; 33 frames at 8fps; requires visual review for identity fidelity."
+      "note":"Low-memory tiled-VAE smoke test; 17 frames at 8fps; requires visual review for identity fidelity."
     })
     save()
     print(json.dumps(receipt,indent=2),flush=True)
