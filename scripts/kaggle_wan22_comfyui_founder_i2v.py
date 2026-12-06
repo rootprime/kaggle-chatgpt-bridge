@@ -172,7 +172,10 @@ try:
       "5":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":prompt}},
       "6":{"class_type":"CLIPTextEncode","inputs":{"clip":["2",0],"text":negative}},
       "7":{"class_type":"LoadImage","inputs":{"image":image_name}},
-      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["7",0],"width":480,"height":832,"length":17,"batch_size":1}},
+      # Keep the identity reference and sequential start frame as separate inputs.
+      # For shot 1 they are the same image; later shots replace node 13 with the prior shot's final frame.
+      "13":{"class_type":"LoadImage","inputs":{"image":image_name}},
+      "8":{"class_type":"WanImageToVideo","inputs":{"positive":["5",0],"negative":["6",0],"vae":["3",0],"start_image":["13",0],"ref_pad_image":["7",0],"width":480,"height":832,"length":17,"batch_size":1}},
       "9":{"class_type":"KSampler","inputs":{"model":["4",0],"positive":["8",0],"negative":["8",1],"latent_image":["8",2],"seed":20261202,"control_after_generate":"fixed","steps":8,"cfg":4.5,"sampler_name":"uni_pc","scheduler":"simple","denoise":1}},
       "10":{"class_type":"VAEDecodeTiled","inputs":{"samples":["9",0],"vae":["3",0],"tile_size":256,"overlap":64,"temporal_size":16,"temporal_overlap":4}},
       "11":{"class_type":"CreateVideo","inputs":{"images":["10",0],"fps":8}},
