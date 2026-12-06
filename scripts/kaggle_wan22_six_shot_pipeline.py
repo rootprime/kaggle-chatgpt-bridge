@@ -62,22 +62,6 @@ receipt = {
     "watchdog_policy": "notification-only; never cancels or terminates generation",
     "shots": [],
 }
-# Restore the last durable private Dataset version before considering local files.
-checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
-print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
-# Preserve any newer checkpoints that remain in the same Kaggle working directory.
-if REPORT.is_file():
-    try:
-        previous_receipt = json.loads(REPORT.read_text())
-        if previous_receipt.get("model") == receipt["model"]:
-            by_shot = {x.get("shot"): x for x in receipt["shots"]}
-            for item in previous_receipt.get("shots", []):
-                by_shot[item.get("shot")] = item
-            receipt["shots"] = [by_shot[k] for k in sorted(by_shot) if k is not None]
-            print("LOCAL_CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
-    except Exception as checkpoint_error:
-        print("LOCAL_CHECKPOINT_RECOVERY_WARNING=" + repr(checkpoint_error), flush=True)
-
 def save():
     REPORT.write_text(json.dumps(receipt, indent=2))
 
@@ -271,6 +255,19 @@ def stitch_shots(shot_paths):
     return final
 
 try:
+    checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
+    print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+    if REPORT.is_file():
+        try:
+            previous_receipt = json.loads(REPORT.read_text())
+            if previous_receipt.get("model") == receipt["model"]:
+                by_shot = {x.get("shot"): x for x in receipt["shots"]}
+                for item in previous_receipt.get("shots", []):
+                    by_shot[item.get("shot")] = item
+                receipt["shots"] = [by_shot[k] for k in sorted(by_shot) if k is not None]
+                print("LOCAL_CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
+        except Exception as checkpoint_error:
+            print("LOCAL_CHECKPOINT_RECOVERY_WARNING=" + repr(checkpoint_error), flush=True)
     if IMAGE_B64 == "MISSING_IMAGE_DATA" or IMAGE_B64.startswith("__CHARACTER_IMAGE_"):
         raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
     import torch
