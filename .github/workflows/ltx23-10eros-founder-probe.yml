@@ -90,7 +90,7 @@ jobs:
             2: "static image, still frame, slideshow, frozen pose, deformed hands, extra fingers, face distortion, identity drift, text, subtitles, logo, watermark, low quality, blur",
             3: "tuned", 4: 3.0, 5: 512, 6: 896, 7: "anchor only",
             8: "0,0,1,1", 9: 0.9, 10: 0.15, 11: 0.08, 12: 0.82,
-            13: 20261207, 14: False, 15: 0, 16: 0.46, 17: "32", 18: True,
+            13: 20261207, 14: False, 15: 0, 16: 0.46, 17: 32, 18: True,
             55: "17", 56: 1.0, 57: 0.7, 58: False, 59: "",
             60: False, 61: "", 62: 2, 63: 8, 64: True, 65: 0.25,
             66: False, 67: 1.0, 68: False, 69: None, 73: None,
