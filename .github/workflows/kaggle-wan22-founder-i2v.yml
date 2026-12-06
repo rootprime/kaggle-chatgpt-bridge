@@ -15,7 +15,7 @@ jobs:
   wan22-founder-i2v:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE WAN22 LOWMEM TEST]')) || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.title, '[KAGGLE WAN22 DISPATCH]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 360
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -76,7 +76,7 @@ jobs:
           import os, json, base64
           from pathlib import Path
           root=Path("kernel"); root.mkdir(exist_ok=True)
-          script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+          script=Path("scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
           helper=Path("scripts/wan22_runtime.py").read_text()
           image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
           if len(image)<10000: raise RuntimeError("Founder image payload unexpectedly small")
@@ -86,7 +86,7 @@ jobs:
           (root/"wan22_runtime.py").write_text(helper)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
-            "title":"chatgpt bridge wan22 founder i2v 7",
+            "title":"chatgpt bridge wan22 six shot founder pipeline",
             "code_file":"main.py",
             "language":"python",
             "kernel_type":"script",
@@ -115,8 +115,8 @@ jobs:
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
-          for i in $(seq 1 180); do
-            echo "Kaggle status check $i/180 (polling every 30 seconds; no separate queue cutoff)"
+          for i in $(seq 1 690); do
+            echo "Kaggle status check $i/180 (polling every 30 seconds; six-shot run may take several hours)"
             status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
             echo "$status"
             if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
@@ -131,7 +131,7 @@ jobs:
             sleep 30
           done
           if [ "$completed" != "true" ]; then
-            echo "Kaggle kernel did not complete within 90 minutes; collecting any saved outputs and logs."
+            echo "Kaggle kernel did not complete within the 5 hour 45 minute orchestration window; collecting any saved outputs and logs."
             kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
             find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
@@ -144,14 +144,16 @@ jobs:
         run: |
           set -euo pipefail
           kaggle kernels output "${KAGGLE_USERNAME}/${KERNEL_SLUG}" -p output
-          test -s output/wan22_founder_i2v_receipt.json
-          cat output/wan22_founder_i2v_receipt.json
+          test -s output/wan22_six_shot_receipt.json
+          cat output/wan22_six_shot_receipt.json
           python - <<'PY'
           import json, os
-          with open("output/wan22_founder_i2v_receipt.json") as f: r=json.load(f)
-          if r.get("status")!="WAN22_FOUNDER_I2V_SUCCESS":
-              raise SystemExit("Wan 2.2 test did not produce a validated output: "+str(r.get("status")))
-          p="output/wan22_founder_i2v.mp4"
+          with open("output/wan22_six_shot_receipt.json") as f: r=json.load(f)
+          if r.get("status")!="WAN22_SIX_SHOT_SUCCESS":
+              raise SystemExit("Wan 2.2 six-shot pipeline did not produce a validated output: "+str(r.get("status")))
+          if len([x for x in r.get("shots",[]) if x.get("status")=="SUCCESS"]) != 6:
+              raise SystemExit("Six-shot receipt does not contain six successful shot checkpoints")
+          p="output/wan22_six_shot_final.mp4"
           if not os.path.isfile(p) or os.path.getsize(p)<100000:
               raise SystemExit("Final MP4 missing or too small")
           print("Validated MP4:",os.path.getsize(p),"bytes")
@@ -163,8 +165,10 @@ jobs:
         with:
           name: wan22-founder-i2v-kaggle-t4
           path: |
-            output/wan22_founder_i2v.mp4
-            output/wan22_founder_i2v_receipt.json
+            output/wan22_six_shot_final.mp4
+            output/wan22_six_shot_receipt.json
+            output/shot_*.mp4
+            output/shot_*_final.png
             output/comfyui.log
             output/kaggle-kernel.log
           if-no-files-found: ignore
