@@ -84,20 +84,31 @@ jobs:
           previous_frame = None
           started = time.time()
 
-          for idx, (label, scene_prompt) in enumerate(scene_specs[:1], 1):
+          request_errors = []
+          for idx, (label, scene_prompt) in enumerate(scene_specs, 1):
               print(f"\n=== Scene {idx}/3: {label} ===", flush=True)
               image_input = handle_file(previous_frame) if previous_frame else None
-              result = client.predict(
-                  image_input,
-                  scene_prompt,
-                  1.5,
-                  False,
-                  20261206 + idx,
-                  False,
-                  768,
-                  512,
-                  api_name="/generate_video"
-              )
+              try:
+                  result = client.predict(
+                      image_input,
+                      scene_prompt,
+                      1.5,
+                      False,
+                      20261206 + idx,
+                      False,
+                      768,
+                      512,
+                      api_name="/generate_video"
+                  )
+              except Exception as exc:
+                  error = f"Scene {idx} ({label}) failed: {type(exc).__name__}: {exc}"
+                  print(error, flush=True)
+                  request_errors.append(error)
+                  report["request_errors"] = request_errors
+                  report["scenes_attempted"] = idx
+                  report["status"] = "GENERATION_REQUESTS_BLOCKED_OR_FAILED"
+                  Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+                  continue
               if isinstance(result, (list, tuple)):
                   video_path = result[0]
                   returned_seed = result[1] if len(result) > 1 else None
@@ -124,17 +135,20 @@ jobs:
               })
               Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
 
-          # Anonymous ZeroGPU has a much smaller allowance. Use it for one real
-          # motion-generation proof in parallel with the full Kaggle attempt;
-          # do not pretend one shot is a completed multi-scene Short.
-          report.update({
-              "status": "ANONYMOUS_SINGLE_SCENE_PROOF",
-              "authentication": "none",
-              "note": "Unauthenticated ZeroGPU allowance is limited; this artifact is one generated motion scene, not a finished multi-scene Short."
-          })
-          Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
-          print(json.dumps(report, indent=2))
-          raise SystemExit(0)
+          if len(clips) != 3:
+              report.update({
+                  "status": "THREE_REQUEST_ATTEMPT_INCOMPLETE",
+                  "authentication": "none",
+                  "scenes_generated": len(clips),
+                  "scenes_attempted": 3,
+                  "request_errors": request_errors,
+                  "note": "All three anonymous generation requests were attempted independently. No finished Short is claimed unless all three scenes exist."
+              })
+              Path("output/generation_report.json").write_text(json.dumps(report, indent=2))
+              print(json.dumps(report, indent=2))
+              raise SystemExit(0)
+
+
 
           # Concatenate the three generated shots, preserving the model's audio.
           concat_file = Path("output/concat.txt")
