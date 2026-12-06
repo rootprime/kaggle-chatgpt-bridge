@@ -74,7 +74,9 @@ jobs:
           api = client.view_api(return_format="dict")
           params = api["named_endpoints"]["/generate"]["parameters"]
           config = client.config
-          dep = next(d for d in config.get("dependencies", []) if d.get("api_name") == "/generate")
+          deps = config.get("dependencies", [])
+          dep = max(deps, key=lambda d: len(d.get("inputs", [])))
+          print("Selected endpoint dependency:", {"id": dep.get("id"), "input_count": len(dep.get("inputs", [])), "output_count": len(dep.get("outputs", []))}, flush=True)
           components = {c["id"]: c for c in config.get("components", [])}
           input_ids = dep["inputs"]
           if len(input_ids) != len(params):
@@ -87,10 +89,10 @@ jobs:
             "negative_prompt": "static image, still frame, slideshow, frozen pose, deformed hands, extra fingers, face distortion, identity drift, text, subtitles, logo, watermark, low quality, blur",
             "preset": "tuned",
             "seconds": 3.0,
-            "max_width": 480,
-            "max_height": 854,
+            "max_width": 512,
+            "max_height": 896,
             "mode": "anchor only",
-            "face_bbox": "",
+            "face_bbox": "0,0,1,1",
             "likeness_strength": 0.9,
             "likeness_anchor_strength": 0.15,
             "latent_anchor_strength": 0.08,
@@ -98,7 +100,7 @@ jobs:
             "seed": 20261207,
             "randomize_seed": False,
             "gen_budget": 0,
-            "target_mp": 0.41,
+            "target_mp": 0.46,
             "snap_multiple": "32",
             "custom_res_enabled": True,
             "msr_frame_count": "17",
