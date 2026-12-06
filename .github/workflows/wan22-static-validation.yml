@@ -22,7 +22,7 @@ jobs:
           python-version: "3.11"
       - name: Compile runtime and execute static tests
         run: |
-          python -m py_compile scripts/wan22_runtime.py scripts/kaggle_wan22_comfyui_founder_i2v.py
+          python -m py_compile scripts/wan22_runtime.py scripts/kaggle_wan22_six_shot_pipeline.py
           python -m unittest discover -s tests -p "test_wan22_pipeline_static.py" -v
       - name: Verify workflow YAML syntax
         run: |
