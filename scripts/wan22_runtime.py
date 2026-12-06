@@ -100,6 +100,12 @@ def notify(event: str, details: dict) -> dict:
     print("WATCHDOG_NOTIFICATION=" + encoded, flush=True)
     webhook = os.environ.get("WATCHDOG_WEBHOOK_URL", "").strip()
     if not webhook:
+        try:
+            from kaggle_secrets import UserSecretsClient
+            webhook = UserSecretsClient().get_secret("WATCHDOG_WEBHOOK_URL").strip()
+        except Exception:
+            webhook = ""
+    if not webhook:
         print(
             "WATCHDOG_NOTIFICATION_CHANNEL_NOT_CONFIGURED="
             + json.dumps({"event": event, "required_secret": "WATCHDOG_WEBHOOK_URL"}),
