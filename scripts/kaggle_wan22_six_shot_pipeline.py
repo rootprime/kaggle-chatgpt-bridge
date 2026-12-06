@@ -248,7 +248,7 @@ def stitch_shots(shot_paths):
             trimmed = OUT / f"shot_{index+1:02d}_trimmed.mp4"
             run([
                 "ffmpeg", "-y", "-i", str(source),
-                "-vf", "select='not(eq(n,0))',setpts=N/(8*TB)",
+                "-vf", "select=not(eq(n\\,0)),setpts=N/(8*TB)",
                 "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 str(trimmed),
             ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
