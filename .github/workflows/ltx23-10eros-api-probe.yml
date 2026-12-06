@@ -1,0 +1,41 @@
+name: LTX-2.3 10Eros public Space API inspection
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ltx23-10eros-api-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect public Gradio API without starting generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade gradio_client
+          python - <<'PY'
+          import json
+          from gradio_client import Client
+          space = "rdata92/LTX-2.3-10Eros"
+          print("Connecting to public Space:", space)
+          client = Client(space, verbose=True)
+          api = client.view_api(return_format="dict")
+          with open("ltx23_10eros_api_schema.json", "w") as f:
+              json.dump(api, f, indent=2, default=str)
+          print("=== API SCHEMA ===")
+          print(json.dumps(api, indent=2, default=str))
+          PY
+      - name: Upload API schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx23-10eros-api-schema
+          path: ltx23_10eros_api_schema.json
+          if-no-files-found: error
+          retention-days: 7
