@@ -1,8 +1,8 @@
-import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback
+import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback, hashlib
 from pathlib import Path
 from datetime import datetime, timezone
 
-from wan22_runtime import mount_model_cache, PhaseBudget, notify
+from wan22_runtime import mount_model_cache, PhaseBudget, notify, restore_checkpoint_dataset, publish_checkpoint_dataset
 
 OUT = Path("/kaggle/working")
 OUT.mkdir(parents=True, exist_ok=True)
@@ -62,12 +62,18 @@ receipt = {
     "watchdog_policy": "notification-only; never cancels or terminates generation",
     "shots": [],
 }
-# Preserve checkpoints when the same Kaggle working directory is resumed.
+# Restore the last durable private Dataset version before considering local files.
+checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
+print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+# Preserve any newer checkpoints that remain in the same Kaggle working directory.
 if REPORT.is_file():
     try:
         previous_receipt = json.loads(REPORT.read_text())
         if previous_receipt.get("model") == receipt["model"]:
-            receipt["shots"] = previous_receipt.get("shots", [])
+            by_shot = {x.get("shot"): x for x in receipt["shots"]}
+            for item in previous_receipt.get("shots", []):
+                by_shot[item.get("shot")] = item
+            receipt["shots"] = [by_shot[k] for k in sorted(by_shot) if k is not None]
             print("LOCAL_CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
     except Exception as checkpoint_error:
         print("LOCAL_CHECKPOINT_RECOVERY_WARNING=" + repr(checkpoint_error), flush=True)
@@ -409,12 +415,20 @@ try:
             "shot": number, "status": "SUCCESS", "prompt_id": prompt_id,
             "video": video_path.name, "video_bytes": video_path.stat().st_size,
             "final_frame": final_frame.name, "final_frame_bytes": final_frame.stat().st_size,
-            "start_frame": str(previous_final), "identity_reference": founder_path.name,
-            "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
+            "start_frame": str(previous_final), "start_frame_sha256": hashlib.sha256(previous_final.read_bytes()).hexdigest(),
+            "identity_reference": founder_path.name, "identity_reference_sha256": hashlib.sha256(founder_path.read_bytes()).hexdigest(),
+            "prompt": prompt, "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
+            "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "final_frame_extracted": True},
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
         receipt["shots"] = [x for x in receipt["shots"] if x.get("shot") != number] + [record]
         receipt["shots"].sort(key=lambda x: x["shot"])
+        save()
+        publish_budget = PhaseBudget(f"shot_{number:02d}_checkpoint_upload", int(os.environ.get("WAN22_CHECKPOINT_UPLOAD_ALERT_SECONDS", "900")), receipt, save)
+        publish_result = publish_checkpoint_dataset(OUT, REPORT, number)
+        publish_budget.finish("published")
+        record["durable_dataset"] = publish_result
+        receipt["shots"] = [record if x.get("shot") == number else x for x in receipt["shots"]]
         save()
         shot_paths.append(video_path)
         previous_final = final_frame
