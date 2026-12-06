@@ -83,7 +83,7 @@ jobs:
           download_one "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
           download_one "vae/wan2.2_vae.safetensors"
           download_one "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
-          curl --fail --location --retry 3 --output dataset/LICENSE-2.0.txt https://www.apache.org/licenses/LICENSE-2.0.txt
+          timeout --signal=TERM --kill-after=10 120 curl --fail --location --retry 3 --connect-timeout 20 --output dataset/LICENSE-2.0.txt https://www.apache.org/licenses/LICENSE-2.0.txt
           python - <<'PY'
           import hashlib, json
           from pathlib import Path
@@ -124,7 +124,7 @@ jobs:
             "subtitle": "Pinned, checksummed runtime weights for the private Wan 2.2 Kaggle pipeline"
           }
           JSON
-          if kaggle datasets list -s wan22-model-cache -v 2>/dev/null | grep -Fq "$DATASET_ID"; then
+          if kaggle datasets list -m -s wan22-model-cache -v 2>/dev/null | grep -Fq "$DATASET_ID"; then
             kaggle datasets version -p dataset -m "Refresh pinned Wan 2.2 cache $HF_REVISION" --dir-mode zip
           else
             kaggle datasets create -p dataset --dir-mode zip
