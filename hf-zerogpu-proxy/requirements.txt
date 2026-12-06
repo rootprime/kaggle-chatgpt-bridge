@@ -1,0 +1,2 @@
+gradio==5.49.1
+gradio_client>=1.12,<2
