@@ -92,6 +92,15 @@ A notification channel must be configured and tested before claiming push notifi
 - Never advance to shot N+1 until shot N passes basic output validation.
 - No new GPU run until static checks pass and the required Dataset and notification prerequisites are satisfied.
 
+## Two-shot gate before six-shot production
+
+The generation workflow exposes a manual `shot_count` choice:
+
+- `2` (default): generate two connected shots and produce `wan22_2shot_continuity_test.mp4`. Inspect the boundary and confirm the identity reference remains stable.
+- `6`: resume accepted two-shot checkpoints and generate the remaining four shots, then produce `wan22_six_shot_final.mp4`.
+
+The workflow source injects this value into the Kaggle kernel script; it does not change the kernel slug/title. A two-shot test is not labelled as a finished six-shot Short.
+
 ## Implementation order
 
 1. Add cache discovery, integrity checks and model-path wiring.
