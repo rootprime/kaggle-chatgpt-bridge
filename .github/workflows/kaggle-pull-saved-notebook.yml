@@ -1,0 +1,57 @@
+name: Pull saved Kaggle notebook source
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  pull:
+    if: github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE PULL]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: ${{ github.event.issue.body }}
+    steps:
+      - name: Configure Kaggle CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle
+          mkdir -p "$HOME/.kaggle" saved-notebook diagnostics
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+      - name: Pull current saved notebook source (read-only)
+        shell: bash
+        run: |
+          set +e
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          kaggle kernels pull "$KERNEL_ID" -p saved-notebook > diagnostics/pull.txt 2>&1
+          RC=$?
+          echo "pull_exit_code=$RC" >> diagnostics/pull.txt
+          cat diagnostics/pull.txt
+          find saved-notebook -maxdepth 3 -type f -printf '%p %s bytes\\n' > diagnostics/files.txt 2>&1
+          cat diagnostics/files.txt
+          exit 0
+      - name: Upload notebook source and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: saved-kaggle-notebook-${{ github.run_id }}
+          path: |
+            saved-notebook/
+            diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
