@@ -127,7 +127,13 @@ jobs:
           p.write_text(json.dumps(metadata,indent=2))
           script=Path("kernel/main.py")
           content=script.read_text()
-          content=content.replace('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))', 'SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "'+os.environ.get("WAN22_SHOT_LIMIT","2")+'"))')
+          needle='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))'
+          if needle not in content:
+              raise SystemExit("SHOT_LIMIT injection point missing; refusing to submit an incorrectly configured kernel")
+          replacement='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "'+os.environ.get("WAN22_SHOT_LIMIT","2")+'"))'
+          content=content.replace(needle,replacement)
+          if replacement not in content:
+              raise SystemExit("Requested shot count was not injected into the Kaggle kernel")
           script.write_text(content)
           PY
           kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
