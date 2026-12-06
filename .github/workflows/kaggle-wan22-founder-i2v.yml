@@ -77,11 +77,13 @@ jobs:
           from pathlib import Path
           root=Path("kernel"); root.mkdir(exist_ok=True)
           script=Path("scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+          helper=Path("scripts/wan22_runtime.py").read_text()
           image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
           if len(image)<10000: raise RuntimeError("Founder image payload unexpectedly small")
           script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
           compile(script,"main.py","exec")
           (root/"main.py").write_text(script)
+          (root/"wan22_runtime.py").write_text(helper)
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
             "title":"chatgpt bridge wan22 founder i2v 7",
@@ -92,7 +94,7 @@ jobs:
             "enable_gpu":True,
             "machine_shape":"NvidiaTeslaT4",
             "enable_internet":True,
-            "dataset_sources":[],
+            "dataset_sources":["hrootwe/wan22-model-cache"],
             "competition_sources":[],
             "kernel_sources":[],
             "model_sources":[]
