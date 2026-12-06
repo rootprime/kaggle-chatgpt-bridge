@@ -2,6 +2,8 @@ import os, sys, json, time, base64, shutil, subprocess, urllib.request, urllib.p
 from pathlib import Path
 from datetime import datetime, timezone
 
+# Runtime helper is copied beside main.py by the GitHub workflow.
+
 OUT = Path("/kaggle/working")
 OUT.mkdir(parents=True, exist_ok=True)
 REPORT = OUT / "wan22_founder_i2v_receipt.json"
@@ -112,34 +114,36 @@ try:
         "input": comfy/"input",
     }
     for p in paths.values(): p.mkdir(parents=True, exist_ok=True)
-    phase("DOWNLOADING_MODEL_WEIGHTS")
-    base = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/"
-    download(base+"diffusion_models/wan2.2_ti2v_5B_fp16.safetensors", paths["diffusion_models"]/"wan2.2_ti2v_5B_fp16.safetensors")
-    download(base+"vae/wan2.2_vae.safetensors", paths["vae"]/"wan2.2_vae.safetensors")
-    download(base+"text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors", paths["text_encoders"]/"umt5_xxl_fp8_e4m3fn_scaled.safetensors")
-    receipt["weights"] = {k: round(v.stat().st_size/1e9,2) for k,v in [
-        ("diffusion",paths["diffusion_models"]/"wan2.2_ti2v_5B_fp16.safetensors"),
-        ("vae",paths["vae"]/"wan2.2_vae.safetensors"),
-        ("text_encoder",paths["text_encoders"]/"umt5_xxl_fp8_e4m3fn_scaled.safetensors")
-    ]}
+    from wan22_runtime import mount_model_cache, PhaseBudget, notify
+    phase("VALIDATING_PERSISTENT_MODEL_DATASET")
+    cache_budget = PhaseBudget("model_cache_validation", int(os.environ.get("WAN22_CACHE_TIMEOUT_SECONDS", "300")), receipt, save)
+    cache_info = mount_model_cache(model_base)
+    receipt["model_cache"] = cache_info
+    receipt["weights"] = {k: round(v["bytes"]/1e9, 2) for k, v in cache_info["files"].items()}
+    cache_budget.finish("cache_hit_all_weights")
     save()
+    print("MODEL_CACHE_VALIDATED=" + json.dumps(cache_info, ensure_ascii=False), flush=True)
 
     phase("STARTING_COMFYUI")
+    init_budget = PhaseBudget("comfyui_initialization", int(os.environ.get("WAN22_INIT_TIMEOUT_SECONDS", "600")), receipt, save)
     port = 8188
     log = open(OUT/"comfyui.log","w")
     proc = subprocess.Popen([sys.executable,"main.py","--listen","127.0.0.1","--port",str(port),"--lowvram","--cpu-vae"],cwd=str(comfy),stdout=log,stderr=subprocess.STDOUT)
     import requests
     base_url=f"http://127.0.0.1:{port}"
-    for _ in range(180):
+    for _ in range(300):
         if proc.poll() is not None:
             raise RuntimeError("ComfyUI exited early: "+(OUT/"comfyui.log").read_text()[-5000:])
         try:
             requests.get(base_url+"/system_stats",timeout=3).raise_for_status()
+            init_budget.finish("ready")
             break
         except Exception:
+            init_budget.checkpoint({"comfyui_process_alive": proc.poll() is None})
             time.sleep(2)
     else:
-        raise RuntimeError("ComfyUI API did not start in 6 minutes.")
+        init_budget.finish("initialization_timeout")
+        raise RuntimeError("ComfyUI API did not start within the separate initialization budget.")
 
     with open(image_path,"rb") as f:
         up=requests.post(base_url+"/upload/image",files={"image":("founder_reference.jpg",f,"image/jpeg")},data={"type":"input","overwrite":"true"},timeout=120)
@@ -187,6 +191,11 @@ try:
     history=None
     last_log_emit=0
     memory_samples=[]
+    generation_budget = PhaseBudget("generation", int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600")), receipt, save)
+    stall_after = int(os.environ.get("WAN22_STALL_ALERT_SECONDS", "600"))
+    last_progress_signature = None
+    last_progress_change = time.monotonic()
+    stall_notified = False
     def memory_snapshot():
         snap={"utc":datetime.now(timezone.utc).isoformat()}
         try:
@@ -207,8 +216,10 @@ try:
                     break
         except Exception as cg_error: snap["cgroup_error"]=repr(cg_error)
         return snap
-    for poll_index in range(240):
+    poll_index = 0
+    while True:
         time.sleep(15)
+        poll_index += 1
         mem=memory_snapshot()
         memory_samples.append(mem)
         if len(memory_samples)>20: memory_samples=memory_samples[-20:]
@@ -236,9 +247,39 @@ try:
             if poll_index % 8 == 0:
                 print("COMFYUI_API_RETRY="+repr(api_error),flush=True)
             continue
+        queue_remaining = None
+        try:
+            queue_response = requests.get(base_url + "/queue", timeout=10)
+            if queue_response.ok:
+                queue_data = queue_response.json()
+                queue_remaining = len(queue_data.get("queue_running", [])) + len(queue_data.get("queue_pending", []))
+        except Exception:
+            pass
+        try:
+            gpu_line = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
+                text=True, timeout=10
+            ).strip().splitlines()[0]
+        except Exception:
+            gpu_line = "unavailable"
+        current_log_size = (OUT/"comfyui.log").stat().st_size if (OUT/"comfyui.log").exists() else 0
+        progress_signature = json.dumps({"queue_remaining": queue_remaining, "gpu": gpu_line, "log_size": current_log_size}, sort_keys=True)
+        if progress_signature != last_progress_signature:
+            last_progress_signature = progress_signature
+            last_progress_change = time.monotonic()
+            if stall_notified:
+                notify("GENERATION_ACTIVITY_RESUMED", {"prompt_id": prompt_id, "poll_index": poll_index, "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": current_log_size})
+                stall_notified = False
+        generation_budget.checkpoint({"poll_index": poll_index, "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": current_log_size})
+        stalled_for = time.monotonic() - last_progress_change
+        # Notify only: this watchdog never cancels or terminates the Kaggle process.
+        if stalled_for >= stall_after and not stall_notified:
+            notify("POSSIBLE_GENERATION_STALL", {"prompt_id": prompt_id, "stalled_seconds": round(stalled_for), "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": current_log_size, "action": "notification_only; generation continues"})
+            stall_notified = True
         if prompt_id in data:
             history=data[prompt_id]
             if history.get("status",{}).get("completed"):
+                generation_budget.finish("completed")
                 break
             if history.get("status",{}).get("status_str")=="error":
                 status_diag=history.get("status",{})
@@ -255,29 +296,6 @@ try:
                     print("COMFYUI_ROLLING_LOG_TAIL="+log_tail[-5000:],flush=True)
                     last_log_emit=len(log_tail)
             except Exception: pass
-    if not history:
-        log_tail=(OUT/"comfyui.log").read_text(errors="replace")[-24000:] if (OUT/"comfyui.log").exists() else ""
-        try:
-            gpu_diag=subprocess.check_output(["nvidia-smi"],text=True,stderr=subprocess.STDOUT,timeout=15)
-        except Exception as gpu_error:
-            gpu_diag=repr(gpu_error)
-        receipt.update({
-            "status":"GENERATION_TIMEOUT",
-            "finished_utc":datetime.now(timezone.utc).isoformat(),
-            "comfyui_log_tail":log_tail,
-            "gpu_diagnostics":gpu_diag,
-            "host_memory_recent":memory_samples[-20:],
-            "note":"Diagnostic timeout is recorded as a successful notebook execution so Kaggle persists the receipt; this is NOT a successful video generation."
-        })
-        save()
-        print("COMFYUI_GENERATION_TIMEOUT_DIAGNOSTICS="+json.dumps({
-            "log_tail":log_tail[-12000:],
-            "gpu":gpu_diag,
-            "memory":memory_samples[-5:]
-        },ensure_ascii=False),flush=True)
-        # Exit cleanly so Kaggle persists the receipt and diagnostic files.
-        # The receipt status remains GENERATION_TIMEOUT, never SUCCESS.
-        sys.exit(0)
     outputs=history.get("outputs",{})
     video_meta=None
     for node in outputs.values():
@@ -306,7 +324,7 @@ try:
       "output":"wan22_founder_i2v.mp4",
       "output_bytes":final.stat().st_size,
       "ffprobe":json.loads(probe),
-      "note":"Low-memory tiled-VAE smoke test; 17 frames at 8fps; requires visual review for identity fidelity."
+      "note":"480x832 low-memory smoke test; this single-shot baseline is not the six-shot production workflow."
     })
     save()
     print(json.dumps(receipt,indent=2),flush=True)
