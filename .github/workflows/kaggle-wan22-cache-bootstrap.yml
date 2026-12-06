@@ -57,11 +57,11 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/$HF_REVISION/split_files"
-          mkdir -p dataset/diffusion_models dataset/vae dataset/text_encoders
+          mkdir -p dataset
           DOWNLOAD_STARTED_AT=$(date +%s)
           download_one() {
             local rel="$1"
-            local dst="dataset/$rel"
+            local dst="dataset/${rel##*/}"
             local elapsed=$(( $(date +%s) - DOWNLOAD_STARTED_AT ))
             local remaining=$(( DOWNLOAD_TIMEOUT_SECONDS - elapsed ))
             if [ "$remaining" -le 0 ]; then
@@ -87,11 +87,12 @@ jobs:
               "vae/wan2.2_vae.safetensors",
               "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
           ):
-              p=root/rel
+              filename=Path(rel).name
+              p=root/filename
               h=hashlib.sha256()
               with p.open("rb") as f:
                   for chunk in iter(lambda:f.read(8*1024*1024),b""): h.update(chunk)
-              files[rel]={"bytes":p.stat().st_size,"sha256":h.hexdigest()}
+              files[filename]={"bytes":p.stat().st_size,"sha256":h.hexdigest()}
           (root/"manifest.json").write_text(json.dumps({
               "source_repo":"Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
               "source_revision":__import__("os").environ["HF_REVISION"],
