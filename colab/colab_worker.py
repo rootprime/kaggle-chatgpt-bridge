@@ -17,6 +17,10 @@ def queue():
 def state(n):
  cs=call("GET",f"{API}/repos/{BRIDGE}/issues/{n}/comments",params={"per_page":100}); now=datetime.now(timezone.utc)
  for c in cs:
+  # Only the repository owner may create worker state markers. Otherwise any
+  # commenter could forge DONE/FAILED and permanently suppress a queued job.
+  if c.get("user",{}).get("login") != "rootprime":
+   continue
   b=c.get("body") or ""
   if "<!-- COLAB_DONE -->" in b or "<!-- COLAB_FAILED -->" in b: return True
   if "<!-- COLAB_LEASE -->" in b:
@@ -64,7 +68,7 @@ def run(issue):
   for frame in iio.imiter(video,plugin="ffmpeg"):
    arr=np.asarray(frame).astype(np.float32)
    if first is None: first=arr
-   if count in (4,8,12,16): diffs.append(float(np.mean(np.abs(arr-first))))
+   if count in (4,8,12,16): diffs.append(float(np.mean(np.abs(arr-first)))
    count+=1
   size=Path(video).stat().st_size
   if count<15 or size<50000 or not diffs or max(diffs)<=1.0: raise RuntimeError(f"MP4 QC failed: frames={count}, bytes={size}, diffs={diffs}")
