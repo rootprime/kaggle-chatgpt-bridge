@@ -140,15 +140,17 @@ try:
     uploaded=up.json()
     image_name=uploaded["name"]
     prompt = (
+        "Create a cinematic anime image-to-video shot about earning through useful AI-agent services in 2027. "
         "Animate the exact same adult male founder shown in the supplied reference image. Preserve his identity, "
         "facial proportions, tousled dark hair, light stubble, confident expression, tailored dark navy three-piece "
-        "suit, crisp white shirt and black tie exactly; do not redesign or replace his wardrobe. Preserve the same "
-        "dark futuristic technology laboratory and blue holographic lighting from the reference image. He looks "
-        "toward a holographic AI-agent interface, slowly raises his right hand into frame and makes one deliberate "
-        "open-palm gesture; the interface responds with a few clean blue light connections. Include visible eye "
-        "tracking, natural finger articulation, subtle breathing and small shoulder movement. The camera makes a "
-        "controlled slow push-in. Premium cinematic anime realism, stable face and anatomy, coherent physical motion, "
-        "one continuous shot, no cuts, no text, no letters, no logos, no watermark."
+        "suit, crisp white shirt and black tie exactly. Preserve the dark futuristic technology laboratory and blue "
+        "holographic lighting. He studies a coordinated AI-agent workflow: research, content production and customer "
+        "automation are represented by distinct abstract holographic panels with no readable words or numbers. "
+        "He deliberately raises his right hand and connects the panels with one clear gesture; the system responds "
+        "with flowing blue light connections and a completed project preview. Include visible eye tracking, natural "
+        "finger articulation, subtle breathing and shoulder movement. Controlled slow camera push-in. Premium "
+        "cinematic anime realism, stable face and anatomy, coherent physical motion, one continuous shot, no cuts, "
+        "no readable text, no logos, no watermark. Do not depict guaranteed income or instant wealth."
     )
     negative = "face morphing, different person, changed hairstyle, changed clothing, extra people, duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, abrupt cuts, text, subtitles, watermark, logo, low detail, blurry"
     workflow = {
@@ -272,7 +274,7 @@ try:
     vr=requests.get(base_url+"/view?"+view_params,timeout=180)
     vr.raise_for_status(); raw.write_bytes(vr.content)
     final=OUT/"wan22_founder_i2v.mp4"
-    run(["ffmpeg","-y","-i",str(raw),"-vf","scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p","-r","24","-an","-c:v","libx264","-preset","veryfast","-crf","20","-movflags","+faststart",str(final)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    run(["ffmpeg","-y","-i",str(raw),"-vf","scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p","-r","24","-an","-c:v","libx264","-preset","veryfast","-crf","22","-movflags","+faststart",str(final)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     probe=subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_name,width,height,r_frame_rate","-of","json",str(final)],text=True)
     receipt.update({
       "status":"WAN22_FOUNDER_I2V_SUCCESS",
