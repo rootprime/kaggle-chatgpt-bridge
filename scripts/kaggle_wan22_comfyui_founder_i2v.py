@@ -262,6 +262,13 @@ try:
             ).strip().splitlines()[0]
         except Exception:
             gpu_line = "unavailable"
+        try:
+            cpu_line = subprocess.check_output(
+                ["ps", "-p", str(proc.pid), "-o", "%cpu=", "--no-headers"],
+                text=True, timeout=5
+            ).strip() or "0"
+        except Exception:
+            cpu_line = "unavailable"
         current_log_size = (OUT/"comfyui.log").stat().st_size if (OUT/"comfyui.log").exists() else 0
         active_history = data.get(prompt_id, {}) if isinstance(data, dict) else {}
         active_status = active_history.get("status", {}) if isinstance(active_history, dict) else {}
@@ -280,9 +287,23 @@ try:
                 stall_notified = False
         generation_budget.checkpoint({"poll_index": poll_index, "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": current_log_size})
         stalled_for = time.monotonic() - last_progress_change
-        # Notify only: this watchdog never cancels or terminates the Kaggle process.
-        if stalled_for >= stall_after and not stall_notified:
-            notify("POSSIBLE_GENERATION_STALL", {"prompt_id": prompt_id, "stalled_seconds": round(stalled_for), "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": current_log_size, "action": "notification_only; generation continues"})
+        try:
+            gpu_util = float(gpu_line.split(",")[0].strip())
+        except Exception:
+            gpu_util = None
+        try:
+            process_cpu = float(cpu_line)
+        except Exception:
+            process_cpu = None
+        corroborated_idle = (
+            gpu_util is not None and gpu_util < 5
+            and process_cpu is not None and process_cpu < 2
+            and queue_remaining is not None and queue_remaining > 0
+        )
+        # Notify only after no queue/log/status progress plus low GPU and process CPU.
+        # CPU-side VAE decoding or active GPU work suppresses a stall alert.
+        if stalled_for >= stall_after and corroborated_idle and not stall_notified:
+            notify("POSSIBLE_GENERATION_STALL", {"prompt_id": prompt_id, "stalled_seconds": round(stalled_for), "queue_remaining": queue_remaining, "gpu": gpu_line, "comfyui_process_cpu_percent": cpu_line, "log_bytes": current_log_size, "action": "notification_only; generation continues"})
             stall_notified = True
         if prompt_id in data:
             history=data[prompt_id]
