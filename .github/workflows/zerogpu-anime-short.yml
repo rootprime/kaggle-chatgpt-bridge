@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   generate-short:
@@ -20,7 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || 'A lone android discovers a forgotten garden beneath a neon city' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,6 +34,27 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --upgrade gradio_client huggingface_hub pillow opencv-python-headless
 
+      - name: Retrieve approved founder character reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, io, zipfile, requests
+          from pathlib import Path
+          from PIL import Image
+          url="https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15480863317/zip"
+          r=requests.get(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"},timeout=120)
+          r.raise_for_status()
+          z=zipfile.ZipFile(io.BytesIO(r.content))
+          matches=[n for n in z.namelist() if n.endswith("character_reference.png")]
+          if len(matches)!=1: raise RuntimeError(f"Expected one founder reference; found {matches}")
+          p=Path("output/founder_reference.jpg")
+          im=Image.open(io.BytesIO(z.read(matches[0]))).convert("RGB")
+          im.thumbnail((384,576),Image.Resampling.LANCZOS)
+          im.save(p,format="JPEG",quality=82,optimize=True)
+          print("Founder reference ready:",p.stat().st_size,"bytes")
+          PY
+
       - name: Generate connected anime scenes on LTX-2.3 ZeroGPU
         shell: bash
         run: |
@@ -42,7 +65,7 @@ jobs:
           from pathlib import Path
           from gradio_client import Client, handle_file
 
-          topic = os.environ["TOPIC"].strip()
+          topic = os.environ["TOPIC"].strip().removeprefix("[GENERATE SHORT]").strip(" —-:")
           token = None  # Deliberately anonymous: use the public unauthenticated ZeroGPU allowance
           report = {
               "provider": "Hugging Face ZeroGPU",
@@ -62,26 +85,26 @@ jobs:
 
           scene_specs = [
               ("Opening / opportunity",
-               "Premium Japanese theatrical anime realism. A young independent creator sits at a compact desk in a modern night-time studio, "
+               "Premium Japanese theatrical anime realism. Match the supplied founder reference exactly: adult man with tousled black hair, light stubble, navy three-piece suit, white shirt and black tie. He sits at a compact desk in a modern night-time studio, "
                "looking at a holographic workflow where several distinct AI agents coordinate research, writing, design and automation. "
                "The creator studies the system, then confidently activates it. Cinematic medium shot, expressive face, believable hand movement, "
                "glowing monitors with abstract non-readable interface shapes only, no legible text, no logos, no watermark. "
                "Rich painterly detail, controlled camera push-in, visible breathing and natural motion."),
               ("Main action / agent teamwork",
-               "Continue the same anime short and preserve the same creator identity, outfit and studio. Show AI agents working as a coordinated team: "
+               "Continue the same anime short and preserve the male founder from the supplied reference exactly: tousled black hair, light stubble, navy three-piece suit, white shirt and black tie. Preserve his face and outfit. Show AI agents working as a coordinated team: "
                "one visualizes research nodes, another assembles a short-form video timeline, another analyzes audience patterns. "
                "The creator gestures and moves between holographic panels while they respond with flowing connections and animated previews. "
                "Clear character movement, distinct camera tracking, believable anatomy and physics, no legible text, no logos, no watermark. "
                "Premium cinematic anime realism, dynamic but coherent motion."),
               ("Payoff / business outcome",
-               "Complete the same anime story with the same creator and studio. The creator reviews a finished digital product and a clean upward-trending "
+               "Complete the same anime story with the same male founder from the supplied reference, preserving his face, hair, light stubble and navy suit. He reviews a finished digital product and a clean upward-trending "
                "business dashboard represented only by abstract shapes, then leans back with a measured confident smile. Show that AI agents help build "
                "repeatable services and products, not effortless guaranteed money. Distinct emotional payoff, character remains prominent, "
                "slow camera pull-back, animated light and interface elements, no readable text, no logos, no watermark. "
                "Premium theatrical anime realism, consistent character design and natural motion.")
           ]
           clips = []
-          previous_frame = None
+          previous_frame = "output/founder_reference.jpg"
           started = time.time()
 
           request_errors = []
