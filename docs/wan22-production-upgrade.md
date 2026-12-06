@@ -22,9 +22,14 @@ For every shot N:
 7. Resume from the first incomplete shot. Never regenerate previously accepted shots unless explicitly requested.
 8. At stitching, inspect adjacent shot boundary frames and avoid duplicated boundary frames.
 
-### Conditioning compatibility gate
+### Conditioning compatibility gate — native node support verified
 
-The current graph uses ComfyUI `WanImageToVideo` with one `start_image` input. It does not yet prove support for a second, independent identity-reference image. Before implementing dual conditioning, inspect the installed ComfyUI node schema and select a supported identity-reference mechanism. If no compatible mechanism is available, report the limitation and test a supported custom-node/model path; do not fake dual conditioning by concatenating images.
+The current ComfyUI `WanImageToVideo` schema documents both `start_image` and optional `ref_pad_image`.
+
+- `start_image`: previous shot's exact final frame; this initializes the next sequence.
+- `ref_pad_image`: persistent Founder Base Character image; its pixels are used for reference padding while the start frame anchors the immediate action state.
+
+The node documentation describes `ref_pad_image` as SVI-style anti-drift padding and notes that it takes effect when `start_image` is also supplied. Use these as distinct image inputs; do not create a collage. Verify the installed ComfyUI runtime exposes this input before submitting a GPU job. This is reference conditioning, not a guarantee of perfect identity preservation; inspect the two-shot result.
 
 ## Persistent model Dataset
 
