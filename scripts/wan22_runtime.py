@@ -15,9 +15,9 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 WEIGHT_FILES = {
-    "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors": "diffusion",
-    "vae/wan2.2_vae.safetensors": "vae",
-    "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors": "text_encoder",
+    "wan2.2_ti2v_5B_fp16.safetensors": ("diffusion_models", "diffusion"),
+    "wan2.2_vae.safetensors": ("vae", "vae"),
+    "umt5_xxl_fp8_e4m3fn_scaled.safetensors": ("text_encoders", "text_encoder"),
 }
 
 
@@ -65,17 +65,17 @@ def mount_model_cache(model_base: Path) -> dict:
     manifest = json.loads(manifest_path.read_text())
     expected = manifest.get("files", {})
     result = {}
-    for rel, key in WEIGHT_FILES.items():
-        source = dataset_root / rel
+    for filename, (folder, key) in WEIGHT_FILES.items():
+        source = dataset_root / filename
         if not source.is_file() or source.stat().st_size < 1024 * 1024:
             raise RuntimeError(f"Cached model file is missing or too small: {source}")
-        expected_sha = expected.get(rel, {}).get("sha256")
+        expected_sha = expected.get(filename, {}).get("sha256")
         if not expected_sha:
-            raise RuntimeError(f"SHA-256 missing from Dataset manifest for {rel}")
+            raise RuntimeError(f"SHA-256 missing from Dataset manifest for {filename}")
         actual_sha = sha256_file(source)
         if actual_sha.lower() != str(expected_sha).lower():
-            raise RuntimeError(f"SHA-256 mismatch for cached model file: {rel}")
-        target = model_base / rel
+            raise RuntimeError(f"SHA-256 mismatch for cached model file: {filename}")
+        target = model_base / folder / filename
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists() or target.is_symlink():
             if target.is_symlink() and target.resolve() == source.resolve():
