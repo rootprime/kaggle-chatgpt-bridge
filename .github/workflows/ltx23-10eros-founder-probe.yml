@@ -1,0 +1,185 @@
+name: LTX-2.3 10Eros - Founder I2V probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ltx23-10eros-founder-probe.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade gradio_client huggingface_hub pillow
+      - name: Retrieve founder reference image
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, io, zipfile, requests
+          from pathlib import Path
+          from PIL import Image
+          Path("output").mkdir(exist_ok=True)
+          url="https://api.github.com/repos/rootprime/kaggle-chatgpt-bridge/actions/artifacts/15480863317/zip"
+          r=requests.get(url,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"},timeout=120)
+          r.raise_for_status()
+          z=zipfile.ZipFile(io.BytesIO(r.content))
+          matches=[n for n in z.namelist() if n.endswith("character_reference.png")]
+          if len(matches)!=1: raise RuntimeError(f"Expected one founder reference, found {matches}")
+          im=Image.open(io.BytesIO(z.read(matches[0]))).convert("RGB")
+          im.thumbnail((480,854),Image.Resampling.LANCZOS)
+          im.save("output/founder_reference.jpg",format="JPEG",quality=88,optimize=True)
+          print("Founder reference ready:",im.size,Path("output/founder_reference.jpg").stat().st_size)
+          PY
+      - name: Submit one anonymous 10Eros image-to-video generation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, shutil, subprocess, time
+          from pathlib import Path
+          from gradio_client import Client, handle_file
+
+          topic = "Earn using AI agents in 2027"
+          prompt = (
+            "Premium cinematic Japanese anime realism, one continuous shot. Preserve the exact adult male founder "
+            "from the supplied reference: same face, tousled black hair, light stubble, navy three-piece suit, "
+            "white shirt and black tie. He stands in a sophisticated futuristic technology studio at night. "
+            "He raises his right hand and deliberately swipes across a floating holographic workflow; several "
+            "distinct luminous AI-agent nodes activate one after another, connect into a coordinated network, "
+            "and animate a miniature video timeline and analytics interface. He follows the moving panels with "
+            "his eyes, then takes one natural step forward and gives a small confident nod. Clear visible body "
+            "movement, expressive face, natural hands, coherent physics, smooth camera push-in, cinematic depth "
+            "of field, rich detailed anime rendering. Interface contains abstract shapes only, no readable text, "
+            "no logos, no subtitles, no watermark, no static-poster look."
+          )
+
+          print("Connecting anonymously to rdata92/LTX-2.3-10Eros", flush=True)
+          client = Client("rdata92/LTX-2.3-10Eros", verbose=True)
+          api = client.view_api(return_format="dict")
+          params = api["named_endpoints"]["/generate"]["parameters"]
+          config = client.config
+          dep = next(d for d in config.get("dependencies", []) if d.get("api_name") == "/generate")
+          components = {c["id"]: c for c in config.get("components", [])}
+          input_ids = dep["inputs"]
+          if len(input_ids) != len(params):
+              raise RuntimeError(f"API/config input mismatch: {len(input_ids)} vs {len(params)}")
+
+          args = []
+          overrides = {
+            "image_path": handle_file("output/founder_reference.jpg"),
+            "prompt": prompt,
+            "negative_prompt": "static image, still frame, slideshow, frozen pose, deformed hands, extra fingers, face distortion, identity drift, text, subtitles, logo, watermark, low quality, blur",
+            "preset": "tuned",
+            "seconds": 3.0,
+            "max_width": 480,
+            "max_height": 854,
+            "mode": "anchor only",
+            "face_bbox": "",
+            "likeness_strength": 0.9,
+            "likeness_anchor_strength": 0.15,
+            "latent_anchor_strength": 0.08,
+            "first_frame_strength": 0.82,
+            "seed": 20261207,
+            "randomize_seed": False,
+            "gen_budget": 0,
+            "target_mp": 0.41,
+            "snap_multiple": "32",
+            "custom_res_enabled": True,
+            "msr_frame_count": "17",
+            "msr_guide_strength": 1.0,
+            "msr_lora_strength": 0.7,
+            "prompt_relay_enabled": False,
+            "prompt_segments": "",
+            "scene_chain_enabled": False,
+            "scene_chain_prompt": "",
+            "scene_chain_max_scenes": 2,
+            "scene_chain_frame_overlap": 8,
+            "scene_chain_mid_guide": True,
+            "scene_chain_mid_guide_strength": 0.25,
+            "kv_enabled": False,
+            "kv_strength": 1.0,
+            "audio_ref_enabled": False,
+            "audio_ref_file": None,
+            "kf_last_image": None,
+            "kf_strength": 0.82,
+            "kf_mid_enabled": False,
+            "profile_name": "founder-short-probe",
+            "skip_refine": True
+          }
+
+          for i, param in enumerate(params):
+              name = param.get("label") or f"input_{i}"
+              component = components.get(input_ids[i], {})
+              default = (component.get("props") or {}).get("value")
+              value = overrides.get(name, default)
+              if value is None and param.get("python_type", {}).get("type") == "str" and name in {
+                "face_bbox", "prompt_segments", "scene_chain_prompt", "profile_name"
+              }:
+                  value = ""
+              args.append(value)
+              print(f"Input {i:02d}: {name} = {'<provided>' if name in overrides else repr(value)[:100]}", flush=True)
+
+          required = {"image_path", "prompt", "face_bbox", "prompt_segments", "scene_chain_prompt", "profile_name"}
+          missing = [p.get("label") for p in params if p.get("label") in required and args[params.index(p)] is None]
+          if missing:
+              raise RuntimeError(f"Required API inputs missing: {missing}")
+
+          started = time.time()
+          result = client.predict(*args, api_name="/generate")
+          print("Generation returned after", round(time.time()-started,1), "seconds", flush=True)
+          print("Return object:", repr(result)[:2000], flush=True)
+          video_path = result[0] if isinstance(result,(list,tuple)) else result
+          status = result[1] if isinstance(result,(list,tuple)) and len(result)>1 else ""
+          seed = result[2] if isinstance(result,(list,tuple)) and len(result)>2 else None
+          if not video_path or not os.path.isfile(str(video_path)):
+              raise RuntimeError(f"Space returned no local video file; status={status!r}; result={result!r}")
+          shutil.copy2(str(video_path),"output/10eros_founder_probe.mp4")
+          probe = subprocess.check_output([
+            "ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,width,height,r_frame_rate",
+            "-of","json","output/10eros_founder_probe.mp4"
+          ],text=True)
+          meta=json.loads(probe)
+          stream=next(s for s in meta["streams"] if s["codec_type"]=="video")
+          duration=float(meta["format"]["duration"])
+          size=int(meta["format"]["size"])
+          if duration < 1 or size < 50000:
+              raise RuntimeError(f"MP4 validation failed: duration={duration}, bytes={size}")
+          report={
+            "status":"GENERATION_SUCCESS",
+            "space":"rdata92/LTX-2.3-10Eros",
+            "endpoint":"/generate",
+            "topic":topic,
+            "authentication":"none",
+            "duration_seconds":duration,
+            "size_bytes":size,
+            "width":stream.get("width"),
+            "height":stream.get("height"),
+            "frame_rate":stream.get("r_frame_rate"),
+            "returned_status":str(status)[:1000],
+            "seed":seed,
+            "elapsed_seconds":round(time.time()-started,1)
+          }
+          Path("output/10eros_probe_report.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Upload generated MP4 and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx23-10eros-founder-probe
+          path: output/
+          if-no-files-found: warn
+          retention-days: 7
