@@ -286,8 +286,44 @@ jobs:
                               print("Retry window reached or manually requested: cleared cooldown metadata while preserving shot provenance.")
                   except Exception as exc: print("Could not read prior report:",exc)
           else:
-              print("No checkpoint for this topic; starting a clean production run.")
+              print("No reusable video checkpoint selected; starting a clean production run.")
+              # A forced regeneration must respect the provider cooldown from the newest
+              # quota artifact, even though it deliberately ignores the old video shots.
+              if force_regenerate and latest_aux:
+                  aux_archive, aux_report, aux_topic = latest_aux
+                  os.makedirs("output", exist_ok=True)
+                  with open("output/quota_wait.json", "w", encoding="utf-8") as handle:
+                      json.dump(aux_report, handle, indent=2)
+                  print("Preserved the latest free ZeroGPU cooldown for forced regeneration:",
+                        aux_report.get("retry_after_utc", "no explicit retry time"))
           PY
+      - name: Wait for the free ZeroGPU cooldown before forced regeneration
+        if: env.FORCE_REGENERATE == 'true' && steps.restore_checkpoint.outputs.skip_production != 'true'
+        timeout-minutes: 240
+        run: |
+          python - <<'PY'
+          import json, time
+          from pathlib import Path
+          from datetime import datetime, timezone
+          wait_file = Path("output/quota_wait.json")
+          if not wait_file.exists():
+              print("No prior quota receipt was found; continuing without an inferred cooldown.")
+          else:
+              report = json.loads(wait_file.read_text(encoding="utf-8"))
+              retry_text = report.get("retry_after_utc")
+              if not retry_text:
+                  print("Quota receipt has no retry_after_utc; continuing without guessing.")
+              else:
+                  retry = datetime.fromisoformat(retry_text.replace("Z", "+00:00"))
+                  remaining = max(0, (retry - datetime.now(timezone.utc)).total_seconds())
+                  print(f"Free ZeroGPU cooldown ends at {retry.isoformat()}; waiting {remaining:.0f} seconds.")
+                  while remaining > 0:
+                      interval = min(60, remaining)
+                      time.sleep(interval)
+                      remaining -= interval
+                  print("Cooldown elapsed; proceeding with the approved forced regeneration.")
+          PY
+
       - name: Research the exact topic before script generation
         if: steps.restore_checkpoint.outputs.skip_production != 'true'
         run: |
@@ -450,9 +486,12 @@ jobs:
 
           # Reuse the canonical reference and any completed shots restored from the prior run.
           ref_path=out/"character_reference.png"
-          ref_prompt=("Vertical portrait frame from a premium animated anime feature film. "+character+" Standing in a cinematic technology environment inspired by this topic: "+topic+". "
-                "Clearly illustrated character and environment, coherent 2.5D cel-shaded painterly animation, full upper body visible, hands natural and visible. "
-                "Avoid photographic skin texture, live-action styling, text, letters, typography, logos and watermarks. Topic: "+topic)
+          ref_prompt=("Create an unmistakable hand-drawn Japanese anime character illustration, not a photograph and not a realistic 3D render. "
+                "Vertical 2:3 portrait, premium theatrical anime key art, visible clean inked linework, simplified stylized facial planes, expressive anime eyes, "
+                "deliberate cel-shaded shadow shapes, painterly 2D background and restrained 2.5D depth. "+character+
+                " Show the founder from the waist up in a dark futuristic technology lab with blue holographic light. "
+                "The image must read immediately as illustrated anime at thumbnail size. No photorealistic skin pores, no live-action camera look, "
+                "no hyperreal CGI, no realistic human photography, no text, letters, typography, logos or watermarks. Topic: "+topic)
           if not ref_path.exists():
               url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
               rr=requests.post(url,headers={"Authorization":"Bearer "+cf_token},json={"prompt":ref_prompt,"steps":4},timeout=300)
@@ -631,8 +670,10 @@ jobs:
                 "Preserve the exact same illustrated face, hair, facial hair, age and dark navy three-piece suit from the input image. "
                 "Show the specified action clearly from beginning to end; do not substitute generic walking or standing. "
                 "Use expressive but controlled anime acting, natural joint motion, readable hand gestures, stable character design, "
-                "purposeful camera movement and layered animated environmental motion. Maintain the same 2.5D anime rendering style. "
-                "No photorealism, live-action appearance, text, captions, readable letters, logos, watermarks, face morphing or extra fingers.")
+                "purposeful camera movement and layered animated environmental motion. Render unmistakably as hand-drawn Japanese 2D/2.5D anime: "
+                "visible intentional ink linework, stylized anime facial proportions, simplified cel-shaded lighting, painterly illustrated backgrounds. "
+                "Every frame must look like a frame from an animated anime film, not live-action footage, not a photograph and not realistic CGI. "
+                "No photorealism, realistic skin pores, live-action appearance, text, captions, readable letters, logos, watermarks, face morphing or extra fingers.")
               print(f"Submitting shot {idx}/6: {beat}",flush=True)
               shot_provider="Lightricks/LTX-2.5"
               if use_local_fallback:
