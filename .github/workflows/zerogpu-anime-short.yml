@@ -62,48 +62,25 @@ jobs:
           client.view_api()
 
           scene_specs = [
-              ("Opening / character introduction",
-               f"Create the opening shot of a premium Japanese animated feature film about: {topic}. "
-               "A lone android with a clearly visible expressive face, short dark hair, and a weathered cream field jacket "
-               "stands inside a vast abandoned subterranean botanical conservatory. The android occupies 40 percent "
-               "of the vertical frame, shown in a cinematic medium close-up, not a tiny distant figure. "
-               "A single luminous seed rests in the android's open palm; the android slowly looks down as a living vine "
-               "moves toward it. Background: enormous glass arches, dense moss, hanging roots, bioluminescent flowers, "
-               "soft drifting spores. The environment is organic and ancient. Absolutely no city streets, billboards, "
-               "shopfronts, signs, posters, labels, screens, books, writing, letters, numbers, symbols, glyphs, logos, "
-               "subtitles, UI, or watermark. No objects that could contain text. "
-               "High-end Japanese theatrical anime realism: finely rendered human anatomy, subtle painterly linework, "
-               "realistic fabric and skin materials, rich cinematic lighting, restrained color grading, "
-               "detailed hand-painted background, elegant composition. Not western cartoon, not chibi, not flat vector art. "
-               "Slow controlled camera push-in; visible breathing, eye movement, hair and fabric motion."),
-              ("Main action / decisive movement",
-               f"Continue the exact same cinematic anime story about: {topic}. "
-               "Use the supplied first frame as the identity and composition reference. Preserve the android's exact "
-               "face, short dark hair, cream field jacket, proportions and color palette. In a new medium shot, "
-               "the android steps forward and places the luminous seed into a cracked stone basin; roots rapidly "
-               "unfurl around the hand and small flowers open. The character must be large and readable in frame, "
-               "with a clearly different pose and visible full-body movement. Background remains the same organic "
-               "underground conservatory: glass arches, moss, hanging roots, bioluminescent plants. "
-               "No cityscape, buildings with signs, billboards, shopfronts, screens, posters, labels, books, "
-               "writing, letters, numbers, symbols, glyphs, logos, subtitles, UI, or watermark. "
-               "High-end Japanese theatrical anime realism, believable anatomy and physics, painterly fine detail, "
-               "natural cinematic lighting, realistic fabric movement, not western cartoon, not chibi. "
-               "Camera tracks laterally with the character; leaves and spores move independently."),
-              ("Final reveal / emotional payoff",
-               f"Complete the same cinematic anime story about: {topic}. "
-               "Preserve the exact android identity, face, hair, jacket and visual palette from the supplied first frame. "
-               "Reveal the consequence: the barren conservatory transforms into a vast thriving underground garden, "
-               "soft dawn-like light pours through the glass dome, luminous flowers bloom in waves. "
-               "The android is in the foreground, large enough to read the emotional expression, slowly raises its head "
-               "and gives a subtle look of wonder. This must be a clearly new composition and emotional payoff, "
-               "not a repeat of the opening. Organic environment only: no city streets, billboards, signs, posters, "
-               "screens, labels, books, writing, letters, numbers, symbols, glyphs, logos, subtitles, UI, or watermark. "
-               "High-end Japanese theatrical anime realism, detailed painterly background, believable anatomy, "
-               "subtle expressive face, volumetric light, rich but controlled color, not western cartoon, not chibi. "
-               "Slow camera pull-back revealing the scale of the garden; animate petals, roots, spores and fabric.")
-
+              ("Opening / opportunity",
+               "Premium Japanese theatrical anime realism. A young independent creator sits at a compact desk in a modern night-time studio, "
+               "looking at a holographic workflow where several distinct AI agents coordinate research, writing, design and automation. "
+               "The creator studies the system, then confidently activates it. Cinematic medium shot, expressive face, believable hand movement, "
+               "glowing monitors with abstract non-readable interface shapes only, no legible text, no logos, no watermark. "
+               "Rich painterly detail, controlled camera push-in, visible breathing and natural motion."),
+              ("Main action / agent teamwork",
+               "Continue the same anime short and preserve the same creator identity, outfit and studio. Show AI agents working as a coordinated team: "
+               "one visualizes research nodes, another assembles a short-form video timeline, another analyzes audience patterns. "
+               "The creator gestures and moves between holographic panels while they respond with flowing connections and animated previews. "
+               "Clear character movement, distinct camera tracking, believable anatomy and physics, no legible text, no logos, no watermark. "
+               "Premium cinematic anime realism, dynamic but coherent motion."),
+              ("Payoff / business outcome",
+               "Complete the same anime story with the same creator and studio. The creator reviews a finished digital product and a clean upward-trending "
+               "business dashboard represented only by abstract shapes, then leans back with a measured confident smile. Show that AI agents help build "
+               "repeatable services and products, not effortless guaranteed money. Distinct emotional payoff, character remains prominent, "
+               "slow camera pull-back, animated light and interface elements, no readable text, no logos, no watermark. "
+               "Premium theatrical anime realism, consistent character design and natural motion.")
           ]
-
           clips = []
           previous_frame = None
           started = time.time()
@@ -114,9 +91,9 @@ jobs:
               result = client.predict(
                   image_input,
                   scene_prompt,
-                  2.0,
+                  1.5,
                   False,
-                  20261129 + idx,
+                  20261206 + idx,
                   False,
                   768,
                   512,
@@ -156,12 +133,12 @@ jobs:
               "-c", "copy", "output/stitched_source.mp4"
           ], check=True)
 
-          # Convert to a standard 1080x1920 vertical delivery file.
+          # Deliver native 480p-class vertical output; do not upscale.
           subprocess.run([
               "ffmpeg", "-y", "-i", "output/stitched_source.mp4",
-              "-vf", "scale=1280:1920:flags=lanczos,crop=1080:1920,setsar=1,format=yuv420p",
-              "-c:v", "libx264", "-preset", "medium", "-crf", "18",
-              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+              "-vf", "scale=480:854:force_original_aspect_ratio=increase:flags=lanczos,crop=480:854,setsar=1,format=yuv420p",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+              "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
               "output/final_short.mp4"
           ], check=True)
 
@@ -174,8 +151,8 @@ jobs:
           video_stream = next(s for s in probe_data["streams"] if s["codec_type"] == "video")
           duration = float(probe_data["format"]["duration"])
           size = int(probe_data["format"]["size"])
-          if (video_stream.get("width"), video_stream.get("height")) != (1080, 1920):
-              raise RuntimeError("Final video is not 1080x1920")
+          if (video_stream.get("width"), video_stream.get("height")) != (480, 854):
+              raise RuntimeError("Final video is not 480x854")
           if duration < 5 or duration > 60 or size < 100000:
               raise RuntimeError(f"Final video failed basic validation: duration={duration}, bytes={size}")
 
@@ -227,7 +204,7 @@ jobs:
           report.update({
               "status": "GENERATED_QC_REVIEW" if qc_flags else "GENERATED_AUTOMATED_QC_PASS",
               "duration_seconds": round(duration, 2),
-              "dimensions": "1080x1920",
+              "dimensions": "480x854",
               "file_bytes": size,
               "generation_and_edit_seconds": round(time.time() - started, 2),
               "output": "output/final_short.mp4",
