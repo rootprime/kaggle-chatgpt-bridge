@@ -1,5 +1,5 @@
 ---
-title: Legitimate ZeroGPU Identity Proxy
+title: 10Eros Browser Identity Proxy
 emoji: 🔁
 colorFrom: blue
 colorTo: purple
@@ -9,14 +9,21 @@ app_file: app.py
 python_version: "3.10"
 ---
 
-# Legitimate ZeroGPU identity-forwarding proxy
+# 10Eros browser identity proxy
 
-Deploy this folder as a Hugging Face Gradio Space. It reads the incoming X-IP-Token header and forwards the exact value to the upstream Lightricks/LTX-2-3 Space.
+This Gradio app forwards the genuine `X-IP-Token` supplied by Hugging Face's edge to the public ZeroGPU Space `rdata92/LTX-2.3-10Eros`, then calls its `/generate` endpoint.
 
-- No HF access token is embedded or required by this code.
-- The header is never logged, stored, fabricated, or accepted from user input.
-- If Hugging Face does not supply the header, generation is rejected safely.
-- This does not bypass quota or increase an anonymous user's allowance.
+## Deployment
+
+Deploy the contents of this folder as a **Gradio Space** with ZeroGPU hardware (`zero-a10g`) once the Hugging Face account is eligible. Add `requirements.txt` alongside `app.py`.
+
+## Security and quota
+
+- No Hugging Face access token is embedded or required.
+- The visitor token is read only from the incoming request header.
+- The token is forwarded to the upstream Space; it is never logged, stored, fabricated, or accepted from a UI field.
+- Missing visitor identity is rejected.
+- This is identity forwarding, not quota bypass. It does not increase the visitor's daily ZeroGPU allowance.
 - Requests are serialized to avoid concurrent upstream calls.
 
-Set the Space variable TARGET_SPACE only if changing the upstream Space.
+The upstream API schema is read at runtime; if the endpoint input count changes, the app fails closed rather than sending mismatched inputs.
