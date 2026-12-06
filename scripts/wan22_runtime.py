@@ -152,6 +152,8 @@ def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
     if not manifest_path.is_file():
         raise RuntimeError("Checkpoint Dataset is missing checkpoint-manifest.json; refusing unverified resume.")
     manifest = json.loads(manifest_path.read_text())
+    if receipt_path.name not in manifest.get("files", {}):
+        raise RuntimeError("Checkpoint manifest does not include the six-shot receipt; refusing partial resume.")
     restored = []
     for name, expected in manifest.get("files", {}).items():
         source = staging / name
@@ -161,7 +163,7 @@ def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
         if actual.lower() != str(expected.get("sha256", "")).lower():
             raise RuntimeError(f"Checkpoint asset SHA-256 mismatch: {name}")
         target = output_dir / name
-        if not target.exists() or target.stat().st_size != source.stat().st_size:
+        if not target.exists() or target.stat().st_size != source.stat().st_size or sha256_file(target) != actual:
             shutil.copy2(source, target)
         if name.endswith(".mp4") and source.stat().st_size > 100_000:
             restored.append(name)
