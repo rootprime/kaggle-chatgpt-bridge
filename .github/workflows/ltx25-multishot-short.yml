@@ -10,7 +10,7 @@ on:
   issue_comment:
     types: [created]
   schedule:
-    - cron: '*/15 * * * *'  # retry checkpoint every 15 minutes; provider quota is respected
+    - cron: '0 22 6 12 *'  # one-shot cooldown retry: 22:00 UTC on 6 Dec 2026 (03:30 IST on 7 Dec)
   workflow_dispatch:
     inputs:
       topic:
@@ -48,7 +48,7 @@ jobs:
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
-      FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' }}
+      FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' || github.event_name == 'schedule' }}
 
     steps:
       - name: Checkout production code and QC scripts
