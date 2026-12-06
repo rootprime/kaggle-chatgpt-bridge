@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - ".github/workflows/ltx23-10eros-founder-probe.yml"
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
@@ -12,6 +14,7 @@ permissions:
 
 jobs:
   generate:
+    if: github.event_name == 'push' || (github.event_name == 'issues' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[10EROS PROBE]'))
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
