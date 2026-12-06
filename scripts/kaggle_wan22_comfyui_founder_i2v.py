@@ -301,7 +301,7 @@ try:
         corroborated_idle = (
             gpu_util is not None and gpu_util < 5
             and process_cpu is not None and process_cpu < 2
-            and queue_remaining is not None and queue_remaining > 0
+            and queue_remaining is not None
         )
         # Notify only after no queue/log/status progress plus low GPU and process CPU.
         # CPU-side VAE decoding or active GPU work suppresses a stall alert.
