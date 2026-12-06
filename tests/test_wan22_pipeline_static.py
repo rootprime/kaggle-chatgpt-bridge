@@ -11,23 +11,26 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         ast.parse((ROOT / "scripts/wan22_runtime.py").read_text())
 
     def test_generation_script_parses(self):
-        source = (ROOT / "scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         ast.parse(source.replace("__CHARACTER_IMAGE_BASE64__", "ZmFrZQ=="))
 
     def test_dual_reference_inputs_are_distinct(self):
-        source = (ROOT / "scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
-        self.assertIn('"start_image":["13",0]', source)
-        self.assertIn('"ref_pad_image":["7",0]', source)
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        self.assertIn('"start_image": ["13", 0]', source)
+        self.assertIn('"ref_pad_image": ["7", 0]', source)
+        self.assertIn('previous_final = final_frame', source)
+        self.assertIn('ref_pad_image', source)
+        self.assertIn('WAN22_SIX_SHOT_SUCCESS', source)
 
     def test_runtime_uses_dataset_cache_and_no_weight_download_calls(self):
-        source = (ROOT / "scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         self.assertIn("mount_model_cache(model_base)", source)
         self.assertNotIn('download(base+"diffusion_models/', source)
         self.assertNotIn('download(base+"vae/', source)
         self.assertNotIn('download(base+"text_encoders/', source)
 
     def test_watchdog_is_notification_only(self):
-        source = (ROOT / "scripts/kaggle_wan22_comfyui_founder_i2v.py").read_text()
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()
         self.assertIn("POSSIBLE_GENERATION_STALL", source)
         self.assertIn("notification_only; generation continues", source)
