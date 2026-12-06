@@ -22,7 +22,7 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-6
+      KERNEL_SLUG: ${{ github.event_name == 'issues' && github.event.issue.body || 'chatgpt-bridge-wan22-founder-i2v-6' }}
     steps:
       - name: Configure Kaggle CLI
         shell: bash
@@ -45,6 +45,7 @@ jobs:
         shell: bash
         run: |
           set +e
+          if [[ ! "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]; then echo "Invalid kernel slug: $KERNEL_SLUG"; exit 2; fi
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           STATE="UNKNOWN"
           for i in $(seq 1 18); do
