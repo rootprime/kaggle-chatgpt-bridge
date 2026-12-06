@@ -266,6 +266,13 @@ try:
             print("LOCAL_RECEIPT_READ_WARNING=" + repr(local_receipt_error), flush=True)
     checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
     print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+    startup_notice = notify("WAN22_PIPELINE_STARTED", {
+        "shot_limit": SHOT_LIMIT, "resolution": f"{WIDTH}x{HEIGHT}",
+        "checkpoint_dataset": "hrootwe/wan22-six-shot-checkpoints",
+        "watchdog_policy": "notification_only",
+    })
+    receipt["notification_delivery"] = {"startup": startup_notice}
+    save()
     by_shot = {}
     restored_receipt = None
     if REPORT.is_file():
@@ -460,6 +467,11 @@ try:
         "ffprobe": json.loads(probe),
         "note": f"{SHOT_LIMIT} sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
     })
+    finish_notice = notify("WAN22_PIPELINE_FINISHED", {
+        "status": receipt["status"], "output": final.name, "output_bytes": final.stat().st_size,
+        "successful_shots": len([x for x in receipt.get("shots", []) if x.get("status") == "SUCCESS"]),
+    })
+    receipt.setdefault("notification_delivery", {})["finished"] = finish_notice
     save()
     print(json.dumps(receipt, indent=2), flush=True)
 
@@ -478,6 +490,12 @@ except Exception as exc:
         "status": "FAILED", "error": repr(exc), "traceback": traceback.format_exc(),
         "finished_utc": datetime.now(timezone.utc).isoformat(), **extra,
     })
+    save()
+    failure_notice = notify("WAN22_PIPELINE_FAILED", {
+        "error": repr(exc), "phase": receipt.get("phase"),
+        "successful_shots": len([x for x in receipt.get("shots", []) if x.get("status") == "SUCCESS"]),
+    })
+    receipt.setdefault("notification_delivery", {})["failed"] = failure_notice
     save()
     print("FINAL_FAILURE_DIAGNOSTICS=" + json.dumps({
         "error": repr(exc), "gpu": extra.get("gpu_diagnostics", extra.get("gpu_diagnostics_error")),
