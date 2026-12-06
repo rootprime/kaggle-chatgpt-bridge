@@ -42,6 +42,14 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertNotIn("proc.kill(", source)
         self.assertNotIn("proc.terminate()", source.split("POSSIBLE_GENERATION_STALL", 1)[1].split("if prompt_id in data", 1)[0])
 
+    def test_two_shot_default_and_six_shot_option_are_wired(self):
+        workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
+        self.assertIn('shot_count:', workflow)
+        self.assertIn('default: "2"', workflow)
+        self.assertIn('options:\\n          - "2"\\n          - "6"', workflow)
+        self.assertIn('requested_ids.issubset(successful)', workflow)
+        self.assertIn('WAN22_SHOT_LIMIT', workflow)
+
     def test_kaggle_kernel_attaches_cache_dataset_and_helper(self):
         workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
         self.assertIn('"dataset_sources":["hrootwe/wan22-model-cache"]', workflow)
