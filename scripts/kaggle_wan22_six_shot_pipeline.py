@@ -1,0 +1,443 @@
+import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback
+from pathlib import Path
+from datetime import datetime, timezone
+
+from wan22_runtime import mount_model_cache, PhaseBudget, notify
+
+OUT = Path("/kaggle/working")
+OUT.mkdir(parents=True, exist_ok=True)
+REPORT = OUT / "wan22_six_shot_receipt.json"
+IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
+WIDTH, HEIGHT, FPS = 480, 832, 8
+FRAMES, STEPS = 33, 8
+GENERATION_ALERT_SECONDS = int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600"))
+STALL_ALERT_SECONDS = int(os.environ.get("WAN22_STALL_ALERT_SECONDS", "600"))
+INIT_TIMEOUT_SECONDS = int(os.environ.get("WAN22_INIT_TIMEOUT_SECONDS", "600"))
+
+SHOTS = [
+    {
+        "id": 1,
+        "action": "The founder stands at the central holographic workstation, studies a quiet blue interface, then deliberately raises his right hand toward one floating control panel. Begin the movement gently; end with his hand poised just before touching the panel.",
+        "camera": "medium-wide establishing shot, slow controlled push-in",
+    },
+    {
+        "id": 2,
+        "action": "Continue from the exact hand position and body pose in the supplied start frame. His right index finger touches the panel; three distinct AI-agent panels unfold outward in sequence, connected by fine blue light paths. Keep his movement physically continuous.",
+        "camera": "medium shot, subtle lateral camera drift, no cut",
+    },
+    {
+        "id": 3,
+        "action": "Continue the same action. The founder turns his eyes and shoulders slightly toward the research agent panel while keeping his right hand near the controls. A stream of organized research cards and source connections assembles holographically, with no readable text.",
+        "camera": "over-shoulder medium shot, slow controlled pan",
+    },
+    {
+        "id": 4,
+        "action": "Continue from the previous pose. The founder moves his right hand smoothly toward the content-production panel. Abstract visual assets assemble into a polished video preview; he gives a small deliberate confirmation gesture.",
+        "camera": "medium close-up with the holographic preview visible, gentle push-in",
+    },
+    {
+        "id": 5,
+        "action": "Continue the same gesture and position. The founder turns slightly toward the customer-automation panel. Several task indicators complete in sequence while he calmly supervises the agents; no exaggerated celebration.",
+        "camera": "three-quarter medium shot, subtle arc movement",
+    },
+    {
+        "id": 6,
+        "action": "Continue from the previous shot's final pose. The founder lowers his right hand naturally as the connected agent panels settle into one coherent completed workflow. He looks toward the finished holographic system with quiet confidence.",
+        "camera": "medium-wide closing shot, slow camera pull-back, preserve the same lab layout",
+    },
+]
+
+receipt = {
+    "status": "BOOTSTRAP",
+    "started_utc": datetime.now(timezone.utc).isoformat(),
+    "model": "Wan 2.2 TI2V 5B FP16 via ComfyUI",
+    "task": "six-shot sequential image-to-video",
+    "resolution": f"{WIDTH}x{HEIGHT}",
+    "fps": FPS,
+    "frames_per_shot": FRAMES,
+    "steps": STEPS,
+    "shot_count": len(SHOTS),
+    "identity_reference": "Founder Base Character image, reused for all six shots",
+    "continuity": "previous shot exact final frame -> next shot start_image; founder image -> ref_pad_image",
+    "watchdog_policy": "notification-only; never cancels or terminates generation",
+    "shots": [],
+}
+
+def save():
+    REPORT.write_text(json.dumps(receipt, indent=2))
+
+def phase(name, **details):
+    receipt.update({"phase": name, "phase_utc": datetime.now(timezone.utc).isoformat(), **details})
+    save()
+    print("PHASE_CHECKPOINT=" + json.dumps({"phase": name, **details}, ensure_ascii=False), flush=True)
+
+def run(cmd, **kwargs):
+    print("+", " ".join(map(str, cmd[:10])), flush=True)
+    subprocess.run(cmd, check=True, **kwargs)
+
+def upload_image(base_url, path: Path, remote_name: str):
+    import requests
+    with path.open("rb") as handle:
+        response = requests.post(
+            base_url + "/upload/image",
+            files={"image": (remote_name, handle, "image/png" if path.suffix.lower() == ".png" else "image/jpeg")},
+            data={"type": "input", "overwrite": "true"},
+            timeout=180,
+        )
+    response.raise_for_status()
+    return response.json()["name"]
+
+def find_video_meta(history):
+    for node in history.get("outputs", {}).values():
+        candidates = list(node.get("videos", [])) + list(node.get("images", []))
+        for item in candidates:
+            name = str(item.get("filename", "")).lower()
+            if name.endswith((".mp4", ".webm", ".mov", ".mkv")):
+                return item
+    raise RuntimeError("ComfyUI completed without a recognised video output.")
+
+def valid_mp4(path: Path):
+    if not path.is_file() or path.stat().st_size < 100_000:
+        return False
+    try:
+        result = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "json", str(path)],
+            text=True,
+            timeout=30,
+        )
+        streams = json.loads(result).get("streams", [])
+        return any(x.get("width") == WIDTH and x.get("height") == HEIGHT for x in streams)
+    except Exception:
+        return False
+
+def make_workflow(founder_name, start_name, prompt, seed, prefix):
+    negative = (
+        "face morphing, different person, changed hairstyle, changed clothing, extra people, "
+        "duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, "
+        "abrupt cuts, text, subtitles, watermark, logo, low detail, blurry, scene reset"
+    )
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_ti2v_5B_fp16.safetensors", "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "wan2.2_vae.safetensors"}},
+        "4": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
+        "7": {"class_type": "LoadImage", "inputs": {"image": founder_name}},
+        "13": {"class_type": "LoadImage", "inputs": {"image": start_name}},
+        "8": {
+            "class_type": "WanImageToVideo",
+            "inputs": {
+                "positive": ["5", 0], "negative": ["6", 0], "vae": ["3", 0],
+                "start_image": ["13", 0], "ref_pad_image": ["7", 0],
+                "width": WIDTH, "height": HEIGHT, "length": FRAMES, "batch_size": 1,
+            },
+        },
+        "9": {
+            "class_type": "KSampler",
+            "inputs": {
+                "model": ["4", 0], "positive": ["8", 0], "negative": ["8", 1], "latent_image": ["8", 2],
+                "seed": seed, "control_after_generate": "fixed", "steps": STEPS, "cfg": 4.5,
+                "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1,
+            },
+        },
+        "10": {
+            "class_type": "VAEDecodeTiled",
+            "inputs": {"samples": ["9", 0], "vae": ["3", 0], "tile_size": 256, "overlap": 64, "temporal_size": 16, "temporal_overlap": 4},
+        },
+        "11": {"class_type": "CreateVideo", "inputs": {"images": ["10", 0], "fps": FPS}},
+        "12": {"class_type": "SaveVideo", "inputs": {"video": ["11", 0], "filename_prefix": prefix, "format": "auto", "codec": "auto"}},
+    }
+
+def wait_for_prompt(base_url, prompt_id, proc, shot_number):
+    import requests
+    started = time.monotonic()
+    budget = PhaseBudget(f"shot_{shot_number:02d}_generation", GENERATION_ALERT_SECONDS, receipt, save)
+    last_signature = None
+    last_progress = time.monotonic()
+    stall_sent = False
+    poll = 0
+    while True:
+        time.sleep(15)
+        poll += 1
+        if proc.poll() is not None:
+            raise RuntimeError(f"ComfyUI process exited during shot {shot_number}: {proc.poll()}")
+        response = requests.get(base_url + "/history/" + prompt_id, timeout=30)
+        response.raise_for_status()
+        data = response.json()
+        try:
+            q = requests.get(base_url + "/queue", timeout=10)
+            q.raise_for_status()
+            queue_data = q.json()
+            queue_remaining = len(queue_data.get("queue_running", [])) + len(queue_data.get("queue_pending", []))
+        except Exception:
+            queue_remaining = None
+        log_path = OUT / "comfyui.log"
+        log_size = log_path.stat().st_size if log_path.exists() else 0
+        try:
+            gpu_line = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
+                text=True, timeout=10,
+            ).strip().splitlines()[0]
+            gpu_util = float(gpu_line.split(",")[0].strip())
+        except Exception:
+            gpu_line, gpu_util = "unavailable", None
+        try:
+            cpu_line = subprocess.check_output(["ps", "-p", str(proc.pid), "-o", "%cpu=", "--no-headers"], text=True, timeout=5).strip() or "0"
+            cpu_util = float(cpu_line)
+        except Exception:
+            cpu_line, cpu_util = "unavailable", None
+        active = data.get(prompt_id, {})
+        status = active.get("status", {}) if isinstance(active, dict) else {}
+        signature = json.dumps({
+            "queue": queue_remaining, "log_size": log_size,
+            "status": status.get("status_str"), "completed": status.get("completed"),
+            "message_count": len(status.get("messages", [])) if isinstance(status.get("messages"), list) else None,
+        }, sort_keys=True)
+        if signature != last_signature:
+            last_signature = signature
+            last_progress = time.monotonic()
+            if stall_sent:
+                notify("GENERATION_ACTIVITY_RESUMED", {"shot": shot_number, "prompt_id": prompt_id, "gpu": gpu_line, "comfyui_cpu_percent": cpu_line})
+                stall_sent = False
+        elapsed = round(time.monotonic() - started)
+        budget.checkpoint({"shot": shot_number, "poll": poll, "elapsed_seconds": elapsed, "queue_remaining": queue_remaining, "gpu": gpu_line, "log_bytes": log_size})
+        stalled_for = time.monotonic() - last_progress
+        corroborated_idle = (
+            gpu_util is not None and gpu_util < 5
+            and cpu_util is not None and cpu_util < 2
+            and queue_remaining is not None
+        )
+        if stalled_for >= STALL_ALERT_SECONDS and corroborated_idle and not stall_sent:
+            notify("POSSIBLE_GENERATION_STALL", {
+                "shot": shot_number, "prompt_id": prompt_id, "stalled_seconds": round(stalled_for),
+                "queue_remaining": queue_remaining, "gpu": gpu_line, "comfyui_cpu_percent": cpu_line,
+                "log_bytes": log_size, "action": "notification_only; generation continues",
+            })
+            stall_sent = True
+        if prompt_id in data:
+            current = data[prompt_id]
+            current_status = current.get("status", {})
+            if current_status.get("status_str") == "error":
+                raise RuntimeError("ComfyUI generation error: " + json.dumps(current_status, default=str)[:6000])
+            if current_status.get("completed"):
+                budget.finish("completed")
+                return current
+
+def stitch_shots(shot_paths):
+    concat_list = OUT / "concat_shots.txt"
+    prepared = []
+    for index, source in enumerate(shot_paths):
+        path = source
+        if index > 0:
+            trimmed = OUT / f"shot_{index+1:02d}_trimmed.mp4"
+            run([
+                "ffmpeg", "-y", "-i", str(source),
+                "-vf", "select='not(eq(n,0))',setpts=N/(8*TB)",
+                "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                str(trimmed),
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            path = trimmed
+        prepared.append(path)
+    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in prepared))
+    final = OUT / "wan22_six_shot_final.mp4"
+    run([
+        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
+        "-vf", "fps=24,scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-movflags", "+faststart",
+        str(final),
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return final
+
+try:
+    if IMAGE_B64 == "MISSING_IMAGE_DATA" or IMAGE_B64.startswith("__CHARACTER_IMAGE_"):
+        raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
+    import torch
+    import requests
+    from PIL import Image
+
+    receipt.update({"python": sys.version, "torch": torch.__version__, "cuda_available": torch.cuda.is_available()})
+    if not torch.cuda.is_available():
+        raise RuntimeError("Kaggle GPU unavailable.")
+    props = torch.cuda.get_device_properties(0)
+    receipt["gpu_name"] = torch.cuda.get_device_name(0)
+    receipt["gpu_vram_gb"] = round(props.total_memory / 1024**3, 2)
+    if props.total_memory < 14 * 1024**3:
+        raise RuntimeError(f"Expected a 16GB-class GPU; found {receipt['gpu_vram_gb']} GB.")
+
+    founder_path = OUT / "founder_reference.jpg"
+    founder_path.write_bytes(base64.b64decode(IMAGE_B64))
+    founder_image = Image.open(founder_path).convert("RGB")
+    receipt["founder_reference"] = {"width": founder_image.width, "height": founder_image.height, "bytes": founder_path.stat().st_size}
+
+    phase("INSTALLING_SYSTEM_DEPENDENCIES")
+    run(["apt-get", "update", "-y"], stdout=subprocess.DEVNULL)
+    run(["apt-get", "install", "-y", "ffmpeg"], stdout=subprocess.DEVNULL)
+    comfy = Path("/kaggle/working/ComfyUI")
+    if not comfy.exists():
+        run(["git", "clone", "--depth", "1", "https://github.com/Comfy-Org/ComfyUI.git", str(comfy)])
+    run([sys.executable, "-m", "pip", "install", "-r", str(comfy / "requirements.txt")])
+
+    model_base = Path("/tmp/ComfyUI_Storage/models")
+    model_base.mkdir(parents=True, exist_ok=True)
+    model_link = comfy / "models"
+    if model_link.is_symlink():
+        if model_link.resolve() != model_base.resolve():
+            raise RuntimeError("Unexpected existing ComfyUI models symlink; refusing to overwrite.")
+    elif model_link.exists():
+        if any(model_base.iterdir()):
+            raise RuntimeError("Both source and destination model folders exist; refusing destructive merge.")
+        shutil.move(str(model_link), str(model_base))
+        model_link.symlink_to(model_base, target_is_directory=True)
+    else:
+        model_link.symlink_to(model_base, target_is_directory=True)
+    for folder in ("diffusion_models", "vae", "text_encoders"):
+        (model_base / folder).mkdir(parents=True, exist_ok=True)
+
+    phase("VALIDATING_PERSISTENT_MODEL_DATASET")
+    cache_budget = PhaseBudget("model_cache_validation", int(os.environ.get("WAN22_CACHE_TIMEOUT_SECONDS", "300")), receipt, save)
+    cache_info = mount_model_cache(model_base)
+    receipt["model_cache"] = cache_info
+    cache_budget.finish("cache_hit_all_weights")
+    save()
+
+    phase("STARTING_COMFYUI")
+    init_budget = PhaseBudget("comfyui_initialization", INIT_TIMEOUT_SECONDS, receipt, save)
+    log_handle = open(OUT / "comfyui.log", "w")
+    proc = subprocess.Popen(
+        [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188", "--lowvram", "--cpu-vae"],
+        cwd=str(comfy), stdout=log_handle, stderr=subprocess.STDOUT,
+    )
+    base_url = "http://127.0.0.1:8188"
+    init_started = time.monotonic()
+    while time.monotonic() - init_started < INIT_TIMEOUT_SECONDS:
+        if proc.poll() is not None:
+            raise RuntimeError("ComfyUI exited during initialization: " + (OUT / "comfyui.log").read_text(errors="replace")[-8000:])
+        try:
+            requests.get(base_url + "/system_stats", timeout=5).raise_for_status()
+            init_budget.finish("ready")
+            break
+        except Exception:
+            init_budget.checkpoint({"process_alive": proc.poll() is None})
+            time.sleep(3)
+    else:
+        init_budget.finish("initialization_timeout")
+        raise RuntimeError("ComfyUI initialization exceeded its independent timeout.")
+
+    founder_name = upload_image(base_url, founder_path, "founder_identity_reference.jpg")
+    receipt["shots"] = receipt.get("shots", [])
+    completed = {item.get("shot"): item for item in receipt["shots"] if item.get("status") == "SUCCESS"}
+    shot_paths = []
+    previous_final = founder_path
+
+    for shot in SHOTS:
+        number = shot["id"]
+        video_path = OUT / f"shot_{number:02d}.mp4"
+        final_frame = OUT / f"shot_{number:02d}_final.png"
+        existing = completed.get(number)
+        if existing and valid_mp4(video_path) and final_frame.is_file():
+            print(f"RESUME_SKIP shot={number}; validated checkpoint exists", flush=True)
+            shot_paths.append(video_path)
+            previous_final = final_frame
+            continue
+
+        prompt = (
+            "Create one continuous cinematic anime-realism image-to-video shot for a premium 2027 AI-agent explainer. "
+            "The adult male founder must remain exactly the same person as the persistent identity reference: same face, "
+            "facial proportions, tousled dark hair, light stubble, age appearance, tailored dark navy three-piece suit, "
+            "white shirt and black tie. Keep the same dark futuristic technology laboratory, workstation geometry, "
+            "blue holographic lighting, props and spatial layout. No scene reset. "
+            + shot["action"] + " Camera direction: " + shot["camera"] + ". "
+            "Natural eye tracking, subtle breathing, physically coherent hand and shoulder movement, stable anatomy, "
+            "premium cinematic anime realism, controlled motion, no cuts, no readable words, no logos, no watermark. "
+            "Do not depict guaranteed income or instant wealth."
+        )
+        start_name = upload_image(base_url, previous_final, f"shot_{number:02d}_start.png")
+        workflow = make_workflow(founder_name, start_name, prompt, 20261202 + number, f"wan22_shot_{number:02d}")
+        submitted = requests.post(base_url + "/prompt", json={"prompt": workflow}, timeout=120)
+        if not submitted.ok:
+            raise RuntimeError(f"ComfyUI rejected shot {number}: {submitted.status_code} {submitted.text[:8000]}")
+        prompt_id = submitted.json()["prompt_id"]
+        phase("GENERATING_SHOT", shot=number, prompt_id=prompt_id, start_frame=str(previous_final), identity_reference=str(founder_path))
+        history = wait_for_prompt(base_url, prompt_id, proc, number)
+        meta = find_video_meta(history)
+        query = urllib.parse.urlencode({
+            "filename": meta["filename"], "subfolder": meta.get("subfolder", ""),
+            "type": meta.get("type", "output"),
+        })
+        raw_path = OUT / f"shot_{number:02d}_raw.mp4"
+        response = requests.get(base_url + "/view?" + query, timeout=300)
+        response.raise_for_status()
+        raw_path.write_bytes(response.content)
+        run([
+            "ffmpeg", "-y", "-i", str(raw_path),
+            "-vf", "scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p",
+            "-r", str(FPS), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart",
+            str(video_path),
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if not valid_mp4(video_path):
+            raise RuntimeError(f"Shot {number} failed MP4 validation.")
+        run(["ffmpeg", "-y", "-sseof", "-0.04", "-i", str(video_path), "-frames:v", "1", str(final_frame)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if not final_frame.is_file() or final_frame.stat().st_size < 1000:
+            raise RuntimeError(f"Shot {number} final-frame extraction failed.")
+
+        record = {
+            "shot": number, "status": "SUCCESS", "prompt_id": prompt_id,
+            "video": video_path.name, "video_bytes": video_path.stat().st_size,
+            "final_frame": final_frame.name, "final_frame_bytes": final_frame.stat().st_size,
+            "start_frame": str(previous_final), "identity_reference": founder_path.name,
+            "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
+            "completed_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        receipt["shots"] = [x for x in receipt["shots"] if x.get("shot") != number] + [record]
+        receipt["shots"].sort(key=lambda x: x["shot"])
+        save()
+        shot_paths.append(video_path)
+        previous_final = final_frame
+        print("SHOT_CHECKPOINT_SAVED=" + json.dumps(record), flush=True)
+
+    final = stitch_shots(shot_paths)
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries",
+        "format=duration,size:stream=codec_name,width,height,r_frame_rate", "-of", "json", str(final)
+    ], text=True, timeout=60)
+    receipt.update({
+        "status": "WAN22_SIX_SHOT_SUCCESS",
+        "finished_utc": datetime.now(timezone.utc).isoformat(),
+        "output": final.name,
+        "output_bytes": final.stat().st_size,
+        "ffprobe": json.loads(probe),
+        "note": "Six sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
+    })
+    save()
+    print(json.dumps(receipt, indent=2), flush=True)
+
+except Exception as exc:
+    extra = {}
+    try:
+        if (OUT / "comfyui.log").exists():
+            extra["comfyui_log_tail"] = (OUT / "comfyui.log").read_text(errors="replace")[-24000:]
+    except Exception as log_error:
+        extra["comfyui_log_error"] = repr(log_error)
+    try:
+        extra["gpu_diagnostics"] = subprocess.check_output(["nvidia-smi"], text=True, stderr=subprocess.STDOUT, timeout=15)
+    except Exception as gpu_error:
+        extra["gpu_diagnostics_error"] = repr(gpu_error)
+    receipt.update({
+        "status": "FAILED", "error": repr(exc), "traceback": traceback.format_exc(),
+        "finished_utc": datetime.now(timezone.utc).isoformat(), **extra,
+    })
+    save()
+    print("FINAL_FAILURE_DIAGNOSTICS=" + json.dumps({
+        "error": repr(exc), "gpu": extra.get("gpu_diagnostics", extra.get("gpu_diagnostics_error")),
+        "comfyui_log_tail": extra.get("comfyui_log_tail", "")[-12000:],
+    }, ensure_ascii=False), flush=True)
+    print(json.dumps(receipt, indent=2), flush=True)
+    raise
+finally:
+    try:
+        if "proc" in globals() and proc.poll() is None:
+            proc.terminate()
+    except Exception:
+        pass
