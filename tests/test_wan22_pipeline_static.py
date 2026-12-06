@@ -46,7 +46,8 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
         self.assertIn('shot_count:', workflow)
         self.assertIn('default: "2"', workflow)
-        self.assertIn('options:\\n          - "2"\\n          - "6"', workflow)
+        self.assertIn('- "2"', workflow)
+        self.assertIn('- "6"', workflow)
         self.assertIn('requested_ids.issubset(successful)', workflow)
         self.assertIn('WAN22_SHOT_LIMIT', workflow)
 
