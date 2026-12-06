@@ -1,0 +1,124 @@
+name: Build persistent Wan 2.2 Kaggle model Dataset
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_large_download:
+        description: "Confirm download and upload of the Wan 2.2 TI2V model weights to the private Kaggle Dataset"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-model-cache:
+    if: inputs.confirm_large_download == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      HF_REVISION: c2955b205400d0227270d21a58c795823d5eb5dd
+      DATASET_ID: hrootwe/wan22-model-cache
+      DOWNLOAD_TIMEOUT_SECONDS: "7200"
+    steps:
+      - name: Free runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell /usr/local/share/chromium || true
+          df -h /
+
+      - name: Set up Python and Kaggle CLI
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Configure Kaggle credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle
+          mkdir -p "$HOME/.kaggle" dataset
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+
+      - name: Download exact pinned model files with independent download budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/$HF_REVISION/split_files"
+          mkdir -p dataset/diffusion_models dataset/vae dataset/text_encoders
+          download_one() {
+            local rel="$1"
+            local dst="dataset/$rel"
+            echo "DOWNLOAD_START file=$rel utc=$(date -u +%FT%TZ)"
+            timeout --signal=TERM --kill-after=60 "$DOWNLOAD_TIMEOUT_SECONDS"               curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30               --output "$dst" "$BASE/$rel"
+            test -s "$dst"
+            echo "DOWNLOAD_COMPLETE file=$rel bytes=$(stat -c%s "$dst") sha256=$(sha256sum "$dst" | cut -d' ' -f1)"
+          }
+          download_one "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+          download_one "vae/wan2.2_vae.safetensors"
+          download_one "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+          curl --fail --location --retry 3 --output dataset/LICENSE-2.0.txt https://www.apache.org/licenses/LICENSE-2.0.txt
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root=Path("dataset")
+          files={}
+          for rel in (
+              "diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+              "vae/wan2.2_vae.safetensors",
+              "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          ):
+              p=root/rel
+              h=hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda:f.read(8*1024*1024),b""): h.update(chunk)
+              files[rel]={"bytes":p.stat().st_size,"sha256":h.hexdigest()}
+          (root/"manifest.json").write_text(json.dumps({
+              "source_repo":"Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+              "source_revision":"${{ env.HF_REVISION }}",
+              "license":"Apache-2.0",
+              "files":files
+          },indent=2))
+          total=sum(x["bytes"] for x in files.values())
+          print("DATASET_TOTAL_BYTES",total)
+          if total > 20*1024**3:
+              raise SystemExit("Model files exceed the 20 GiB Dataset safety ceiling; do not upload.")
+          PY
+
+      - name: Create or version private Kaggle Dataset
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > dataset/dataset-metadata.json <<JSON
+          {
+            "title": "Wan 2.2 TI2V 5B ComfyUI model cache",
+            "id": "$DATASET_ID",
+            "licenses": [{"name": "Apache 2.0"}],
+            "subtitle": "Pinned, checksummed runtime weights for the private Wan 2.2 Kaggle pipeline"
+          }
+          JSON
+          if kaggle datasets list -s wan22-model-cache -v 2>/dev/null | grep -Fq "$DATASET_ID"; then
+            kaggle datasets version -p dataset -m "Refresh pinned Wan 2.2 cache $HF_REVISION" --dir-mode zip
+          else
+            kaggle datasets create -p dataset --dir-mode zip
+          fi
+          echo "DATASET_UPLOAD_SUBMITTED=$DATASET_ID"
+
+      - name: Report cache metadata
+        if: always()
+        shell: bash
+        run: |
+          echo "Dataset target: $DATASET_ID"
+          if [ -f dataset/manifest.json ]; then cat dataset/manifest.json; fi
