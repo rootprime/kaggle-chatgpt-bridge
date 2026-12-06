@@ -266,6 +266,13 @@ try:
             print("LOCAL_RECEIPT_READ_WARNING=" + repr(local_receipt_error), flush=True)
     checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
     print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+    # Capture the restored receipt before startup notifications save the fresh in-memory receipt.
+    restored_receipt = None
+    if REPORT.is_file():
+        try:
+            restored_receipt = json.loads(REPORT.read_text())
+        except Exception as restored_receipt_error:
+            print("RESTORED_RECEIPT_READ_WARNING=" + repr(restored_receipt_error), flush=True)
     startup_notice = notify("WAN22_PIPELINE_STARTED", {
         "shot_limit": SHOT_LIMIT, "resolution": f"{WIDTH}x{HEIGHT}",
         "checkpoint_dataset": "hrootwe/wan22-six-shot-checkpoints",
@@ -274,12 +281,6 @@ try:
     receipt["notification_delivery"] = {"startup": startup_notice}
     save()
     by_shot = {}
-    restored_receipt = None
-    if REPORT.is_file():
-        try:
-            restored_receipt = json.loads(REPORT.read_text())
-        except Exception as restored_receipt_error:
-            print("RESTORED_RECEIPT_READ_WARNING=" + repr(restored_receipt_error), flush=True)
     for candidate in (restored_receipt, local_receipt_snapshot):
         if candidate and candidate.get("model") == receipt["model"]:
             for item in candidate.get("shots", []):
