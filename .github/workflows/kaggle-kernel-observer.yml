@@ -18,7 +18,7 @@ jobs:
   observe:
     if: github.event_name != 'issues' || (github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE OBSERVE]'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 100
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -40,72 +40,63 @@ jobs:
           os.chmod(p,0o600)
           PY
 
-      - name: Observe existing kernel without resubmitting
+      - name: Poll existing kernel for up to 90 minutes without resubmitting
         id: observe
         shell: bash
         run: |
           set +e
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
-          echo "Observing existing Kaggle kernel: $KERNEL_ID"
-          echo "This workflow never calls 'kaggle kernels push'."
-          kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
-          STATUS_RC=$?
-          echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
-          cat diagnostics/status.txt
-          kaggle kernels logs "$KERNEL_ID" > diagnostics/kaggle-kernel.log 2>&1
-          LOG_RC=$?
-          echo "logs_exit_code=$LOG_RC" >> diagnostics/kaggle-kernel.log
-          echo "=== KAGGLE LOG TAIL ==="
-          tail -c 20000 diagnostics/kaggle-kernel.log || true
+          STATE="UNKNOWN"
+          for i in $(seq 1 18); do
+            echo "Read-only Kaggle observation $i/18 for $KERNEL_ID"
+            kaggle kernels status "$KERNEL_ID" > "diagnostics/status-$i.txt" 2>&1
+            RC=$?
+            echo "status_exit_code=$RC" >> "diagnostics/status-$i.txt"
+            cat "diagnostics/status-$i.txt"
+            kaggle kernels logs "$KERNEL_ID" > "diagnostics/kernel-log-$i.txt" 2>&1
+            echo "logs_exit_code=$?" >> "diagnostics/kernel-log-$i.txt"
+            tail -c 12000 "diagnostics/kernel-log-$i.txt" || true
 
-          if [ "$STATUS_RC" -ne 0 ]; then
-            echo "Kaggle status query failed; diagnostics retained for the next scheduled check."
-            echo "state=UNKNOWN" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+            if [ "$RC" -ne 0 ]; then
+              STATE="UNKNOWN"
+            elif grep -Eqi 'COMPLETE' "diagnostics/status-$i.txt"; then
+              STATE="COMPLETE"
+              break
+            elif grep -Eqi 'ERROR|CANCEL' "diagnostics/status-$i.txt"; then
+              STATE="TERMINAL"
+              break
+            elif grep -Eqi 'QUEUED|RUNNING|INITIALIZING|PENDING' "diagnostics/status-$i.txt"; then
+              if grep -Eqi 'QUEUED' "diagnostics/status-$i.txt"; then STATE="QUEUED"; else STATE="RUNNING"; fi
+            else
+              STATE="UNKNOWN"
+            fi
+            if [ "$i" -lt 18 ]; then sleep 300; fi
+          done
 
-          if grep -Eqi 'COMPLETE' diagnostics/status.txt; then
-            echo "state=COMPLETE" >> "$GITHUB_OUTPUT"
-            echo "Kernel completed. Retrieving its existing outputs."
+          echo "Final observed state: $STATE"
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
+          if [ "$STATE" = "COMPLETE" ]; then
             kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.log 2>&1
-            OUTPUT_RC=$?
-            echo "output_exit_code=$OUTPUT_RC" >> diagnostics/output-retrieval.log
+            echo "output_exit_code=$?" >> diagnostics/output-retrieval.log
             cat diagnostics/output-retrieval.log
-            if [ "$OUTPUT_RC" -ne 0 ]; then
-              echo "Output retrieval failed; next scheduled observer will retry."
-              exit 0
-            fi
-            if [ ! -s output/wan22_founder_i2v_receipt.json ] || [ ! -s output/wan22_founder_i2v.mp4 ]; then
-              echo "Kaggle reports COMPLETE, but the expected receipt/MP4 is missing."
-              echo "state=COMPLETE_MISSING_OUTPUT" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            set -e
-            python - <<'PY'
+            if [ -s output/wan22_founder_i2v_receipt.json ] && [ -s output/wan22_founder_i2v.mp4 ]; then
+              python - <<'PY'
           import json, os
           p="output/wan22_founder_i2v_receipt.json"
           with open(p) as f: receipt=json.load(f)
-          if receipt.get("status") != "WAN22_FOUNDER_I2V_SUCCESS":
-              raise SystemExit("Receipt is not a success: "+str(receipt.get("status")))
-          size=os.path.getsize("output/wan22_founder_i2v.mp4")
-          if size < 100000:
-              raise SystemExit(f"MP4 is unexpectedly small: {size} bytes")
-          print("SUCCESS: validated MP4",size,"bytes")
           print(json.dumps(receipt,indent=2))
+          size=os.path.getsize("output/wan22_founder_i2v.mp4")
+          print("MP4 bytes:",size)
+          if receipt.get("status") != "WAN22_FOUNDER_I2V_SUCCESS" or size < 100000:
+              raise SystemExit("Output files exist but do not pass receipt/size validation.")
           PY
-            echo "state=SUCCESS" >> "$GITHUB_OUTPUT"
-          elif grep -Eqi 'QUEUED|RUNNING|INITIALIZING|PENDING' diagnostics/status.txt; then
-            echo "state=ACTIVE" >> "$GITHUB_OUTPUT"
-            echo "Kernel is still queued/running. No duplicate submission will be made; next scheduled check will observe the same kernel."
-          elif grep -Eqi 'ERROR|CANCEL' diagnostics/status.txt; then
-            echo "state=TERMINAL" >> "$GITHUB_OUTPUT"
-            echo "Kernel entered an error/cancel state. Logs are attached as an artifact."
-          else
-            echo "state=UNKNOWN" >> "$GITHUB_OUTPUT"
-            echo "Unrecognized Kaggle status; preserving raw response for diagnosis."
+            else
+              echo "Kaggle completed, but expected receipt and MP4 are not both present."
+            fi
           fi
+          echo "Observer finished. It never submits, edits, or restarts the Kaggle kernel."
 
-      - name: Upload observer diagnostics and completed video
+      - name: Upload observer diagnostics and any completed video
         if: always()
         uses: actions/upload-artifact@v4
         with:
