@@ -82,65 +82,30 @@ jobs:
           if len(input_ids) != len(params):
               raise RuntimeError(f"API/config input mismatch: {len(input_ids)} vs {len(params)}")
 
-          args = []
-          overrides = {
-            "image_path": handle_file("output/founder_reference.jpg"),
-            "prompt": prompt,
-            "negative_prompt": "static image, still frame, slideshow, frozen pose, deformed hands, extra fingers, face distortion, identity drift, text, subtitles, logo, watermark, low quality, blur",
-            "preset": "tuned",
-            "seconds": 3.0,
-            "max_width": 512,
-            "max_height": 896,
-            "mode": "anchor only",
-            "face_bbox": "0,0,1,1",
-            "likeness_strength": 0.9,
-            "likeness_anchor_strength": 0.15,
-            "latent_anchor_strength": 0.08,
-            "first_frame_strength": 0.82,
-            "seed": 20261207,
-            "randomize_seed": False,
-            "gen_budget": 0,
-            "target_mp": 0.46,
-            "snap_multiple": "32",
-            "custom_res_enabled": True,
-            "msr_frame_count": "17",
-            "msr_guide_strength": 1.0,
-            "msr_lora_strength": 0.7,
-            "prompt_relay_enabled": False,
-            "prompt_segments": "",
-            "scene_chain_enabled": False,
-            "scene_chain_prompt": "",
-            "scene_chain_max_scenes": 2,
-            "scene_chain_frame_overlap": 8,
-            "scene_chain_mid_guide": True,
-            "scene_chain_mid_guide_strength": 0.25,
-            "kv_enabled": False,
-            "kv_strength": 1.0,
-            "audio_ref_enabled": False,
-            "audio_ref_file": None,
-            "kf_last_image": None,
-            "kf_strength": 0.82,
-            "kf_mid_enabled": False,
-            "profile_name": "founder-short-probe",
-            "skip_refine": True
+          # Gradio endpoint uses UI labels; set arguments by exact endpoint order.
+          args = [None] * len(params)
+          values_by_index = {
+            0: handle_file("output/founder_reference.jpg"),
+            1: prompt,
+            2: "static image, still frame, slideshow, frozen pose, deformed hands, extra fingers, face distortion, identity drift, text, subtitles, logo, watermark, low quality, blur",
+            3: "tuned", 4: 3.0, 5: 512, 6: 896, 7: "anchor only",
+            8: "0,0,1,1", 9: 0.9, 10: 0.15, 11: 0.08, 12: 0.82,
+            13: 20261207, 14: False, 15: 0, 16: 0.46, 17: "32", 18: True,
+            55: "17", 56: 1.0, 57: 0.7, 58: False, 59: "",
+            60: False, 61: "", 62: 2, 63: 8, 64: True, 65: 0.25,
+            66: False, 67: 1.0, 68: False, 69: None, 73: None,
+            74: 0.82, 75: False, 86: "founder-short-probe", 87: True
           }
-
           for i, param in enumerate(params):
-              name = param.get("label") or f"input_{i}"
-              component = components.get(input_ids[i], {})
-              default = (component.get("props") or {}).get("value")
-              value = overrides.get(name, default)
-              if value is None and param.get("python_type", {}).get("type") == "str" and name in {
-                "face_bbox", "prompt_segments", "scene_chain_prompt", "profile_name"
-              }:
-                  value = ""
-              args.append(value)
-              print(f"Input {i:02d}: {name} = {'<provided>' if name in overrides else repr(value)[:100]}", flush=True)
-
-          required = {"image_path", "prompt", "face_bbox", "prompt_segments", "scene_chain_prompt", "profile_name"}
-          missing = [p.get("label") for p in params if p.get("label") in required and args[params.index(p)] is None]
-          if missing:
-              raise RuntimeError(f"Required API inputs missing: {missing}")
+              if i in values_by_index:
+                  args[i] = values_by_index[i]
+              else:
+                  component = components.get(input_ids[i], {})
+                  args[i] = (component.get("props") or {}).get("value")
+              label = param.get("label") or f"input_{i}"
+              print(f"Input {i:02d}: {label} = {'<provided>' if i in values_by_index else repr(args[i])[:100]}", flush=True)
+          if args[0] is None or args[1] is None:
+              raise RuntimeError("Required image or prompt input was not populated")
 
           started = time.time()
           result = client.predict(*args, api_name="/generate")
