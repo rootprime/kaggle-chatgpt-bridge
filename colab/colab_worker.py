@@ -68,7 +68,7 @@ def run(issue):
   for frame in iio.imiter(video,plugin="ffmpeg"):
    arr=np.asarray(frame).astype(np.float32)
    if first is None: first=arr
-   if count in (4,8,12,16): diffs.append(float(np.mean(np.abs(arr-first)))
+   if count in (4,8,12,16): diffs.append(float(np.mean(np.abs(arr-first))))
    count+=1
   size=Path(video).stat().st_size
   if count<15 or size<50000 or not diffs or max(diffs)<=1.0: raise RuntimeError(f"MP4 QC failed: frames={count}, bytes={size}, diffs={diffs}")
