@@ -255,19 +255,32 @@ def stitch_shots(shot_paths):
     return final
 
 try:
-    checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
-    print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+    local_receipt_snapshot = None
     if REPORT.is_file():
         try:
-            previous_receipt = json.loads(REPORT.read_text())
-            if previous_receipt.get("model") == receipt["model"]:
-                by_shot = {x.get("shot"): x for x in receipt["shots"]}
-                for item in previous_receipt.get("shots", []):
-                    by_shot[item.get("shot")] = item
-                receipt["shots"] = [by_shot[k] for k in sorted(by_shot) if k is not None]
-                print("LOCAL_CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
-        except Exception as checkpoint_error:
-            print("LOCAL_CHECKPOINT_RECOVERY_WARNING=" + repr(checkpoint_error), flush=True)
+            local_receipt_snapshot = json.loads(REPORT.read_text())
+        except Exception as local_receipt_error:
+            print("LOCAL_RECEIPT_READ_WARNING=" + repr(local_receipt_error), flush=True)
+    checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)
+    print("CHECKPOINT_RESTORE_SUMMARY=" + json.dumps(checkpoint_restore), flush=True)
+    by_shot = {}
+    restored_receipt = None
+    if REPORT.is_file():
+        try:
+            restored_receipt = json.loads(REPORT.read_text())
+        except Exception as restored_receipt_error:
+            print("RESTORED_RECEIPT_READ_WARNING=" + repr(restored_receipt_error), flush=True)
+    for candidate in (restored_receipt, local_receipt_snapshot):
+        if candidate and candidate.get("model") == receipt["model"]:
+            for item in candidate.get("shots", []):
+                number = item.get("shot")
+                if number is None:
+                    continue
+                prior = by_shot.get(number)
+                if prior is None or str(item.get("completed_utc", "")) >= str(prior.get("completed_utc", "")):
+                    by_shot[number] = item
+    receipt["shots"] = [by_shot[k] for k in sorted(by_shot)]
+    print("CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
     if IMAGE_B64 == "MISSING_IMAGE_DATA" or IMAGE_B64.startswith("__CHARACTER_IMAGE_"):
         raise RuntimeError("Founder image was not injected into the private Kaggle kernel.")
     import torch
