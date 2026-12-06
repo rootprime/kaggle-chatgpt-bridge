@@ -120,7 +120,7 @@ jobs:
           {
             "title": "Wan 2.2 TI2V 5B ComfyUI model cache",
             "id": "$DATASET_ID",
-            "licenses": [{"name": "Apache 2.0"}],
+            "licenses": [{"name": "apache-2.0"}],
             "subtitle": "Pinned, checksummed runtime weights for the private Wan 2.2 Kaggle pipeline"
           }
           JSON
