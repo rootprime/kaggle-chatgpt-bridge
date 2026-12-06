@@ -62,6 +62,15 @@ receipt = {
     "watchdog_policy": "notification-only; never cancels or terminates generation",
     "shots": [],
 }
+# Preserve checkpoints when the same Kaggle working directory is resumed.
+if REPORT.is_file():
+    try:
+        previous_receipt = json.loads(REPORT.read_text())
+        if previous_receipt.get("model") == receipt["model"]:
+            receipt["shots"] = previous_receipt.get("shots", [])
+            print("LOCAL_CHECKPOINTS_RECOVERED=" + str(len(receipt["shots"])), flush=True)
+    except Exception as checkpoint_error:
+        print("LOCAL_CHECKPOINT_RECOVERY_WARNING=" + repr(checkpoint_error), flush=True)
 
 def save():
     REPORT.write_text(json.dumps(receipt, indent=2))
@@ -162,9 +171,15 @@ def wait_for_prompt(base_url, prompt_id, proc, shot_number):
         poll += 1
         if proc.poll() is not None:
             raise RuntimeError(f"ComfyUI process exited during shot {shot_number}: {proc.poll()}")
-        response = requests.get(base_url + "/history/" + prompt_id, timeout=30)
-        response.raise_for_status()
-        data = response.json()
+        try:
+            response = requests.get(base_url + "/history/" + prompt_id, timeout=30)
+            response.raise_for_status()
+            data = response.json()
+        except requests.RequestException as api_error:
+            receipt["last_comfyui_api_error"] = repr(api_error)
+            if poll % 8 == 0:
+                print("COMFYUI_API_RETRY=" + repr(api_error), flush=True)
+            continue
         try:
             q = requests.get(base_url + "/queue", timeout=10)
             q.raise_for_status()
@@ -323,6 +338,14 @@ try:
     else:
         init_budget.finish("initialization_timeout")
         raise RuntimeError("ComfyUI initialization exceeded its independent timeout.")
+
+    node_info_response = requests.get(base_url + "/object_info/WanImageToVideo", timeout=30)
+    node_info_response.raise_for_status()
+    node_info = node_info_response.json().get("WanImageToVideo", {})
+    node_inputs = node_info.get("input", {})
+    supported_inputs = set(node_inputs.get("required", {})) | set(node_inputs.get("optional", {}))
+    if "ref_pad_image" not in supported_inputs:
+        raise RuntimeError("Installed ComfyUI WanImageToVideo node does not expose ref_pad_image; refusing to run without dual-reference continuity.")
 
     founder_name = upload_image(base_url, founder_path, "founder_identity_reference.jpg")
     receipt["shots"] = receipt.get("shots", [])
