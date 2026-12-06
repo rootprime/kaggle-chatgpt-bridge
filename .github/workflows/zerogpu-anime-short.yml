@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
+      TOPIC: ${{ github.event.inputs.topic || github.event.issue.body || github.event.issue.title || 'Earn using AI agents in 2027' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
@@ -66,7 +66,8 @@ jobs:
           from pathlib import Path
           from gradio_client import Client, handle_file
 
-          topic = os.environ["TOPIC"].strip().removeprefix("[GENERATE SHORT]").strip(" —-:")
+          raw_topic = os.environ["TOPIC"].strip()
+topic = raw_topic.splitlines()[0].strip().removeprefix("[GENERATE SHORT]").strip(" —-:")
           token = None  # Deliberately anonymous: use the public unauthenticated ZeroGPU allowance
           report = {
               "provider": "Hugging Face ZeroGPU",
@@ -116,7 +117,7 @@ jobs:
                   result = client.predict(
                       image_input,
                       scene_prompt,
-                      1.5,
+                      3.0,
                       False,
                       20261206 + idx,
                       False,
