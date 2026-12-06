@@ -126,7 +126,7 @@ def _configure_kaggle_cli() -> None:
 
 def _dataset_exists() -> bool:
     result = subprocess.run(
-        ["kaggle", "datasets", "list", "-s", "wan22-six-shot-checkpoints", "-v"],
+        ["kaggle", "datasets", "list", "-m", "-s", "wan22-six-shot-checkpoints", "-v"],
         text=True, capture_output=True, timeout=120,
     )
     if result.returncode != 0:
