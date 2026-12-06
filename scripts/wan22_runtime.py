@@ -126,7 +126,7 @@ def _configure_kaggle_cli() -> None:
 
 def _dataset_exists() -> bool:
     result = subprocess.run(
-        ["kaggle", "datasets", "list", "-s", "wan22-six-shot-checkpoints"],
+        ["kaggle", "datasets", "list", "-s", "wan22-six-shot-checkpoints", "-v"],
         text=True, capture_output=True, timeout=120,
     )
     if result.returncode != 0:
@@ -148,14 +148,23 @@ def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
     )
     if result.returncode != 0:
         raise RuntimeError("Could not restore durable shot checkpoints: " + result.stderr[-5000:])
+    manifest_path = staging / "checkpoint-manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError("Checkpoint Dataset is missing checkpoint-manifest.json; refusing unverified resume.")
+    manifest = json.loads(manifest_path.read_text())
     restored = []
-    for source in staging.glob("shot_*"):
-        if source.is_file() and source.stat().st_size > 0:
-            target = output_dir / source.name
-            if not target.exists() or target.stat().st_size != source.stat().st_size:
-                shutil.copy2(source, target)
-            if source.name.endswith(".mp4") and source.stat().st_size > 100_000:
-                restored.append(source.name)
+    for name, expected in manifest.get("files", {}).items():
+        source = staging / name
+        if not source.is_file() or source.stat().st_size != expected.get("bytes"):
+            raise RuntimeError(f"Checkpoint asset missing or size mismatch: {name}")
+        actual = sha256_file(source)
+        if actual.lower() != str(expected.get("sha256", "")).lower():
+            raise RuntimeError(f"Checkpoint asset SHA-256 mismatch: {name}")
+        target = output_dir / name
+        if not target.exists() or target.stat().st_size != source.stat().st_size:
+            shutil.copy2(source, target)
+        if name.endswith(".mp4") and source.stat().st_size > 100_000:
+            restored.append(name)
     saved_receipt = staging / receipt_path.name
     if saved_receipt.is_file():
         shutil.copy2(saved_receipt, receipt_path)
@@ -170,14 +179,25 @@ def publish_checkpoint_dataset(output_dir: Path, receipt_path: Path, shot_number
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
-    for source in list(output_dir.glob("shot_*.mp4")) + list(output_dir.glob("shot_*_final.png")):
-        if source.is_file() and source.stat().st_size > 0:
-            shutil.copy2(source, staging / source.name)
+    assets = []
+    for number in range(1, 7):
+        for source in (output_dir / f"shot_{number:02d}.mp4", output_dir / f"shot_{number:02d}_final.png"):
+            if source.is_file() and source.stat().st_size > 0:
+                shutil.copy2(source, staging / source.name)
+                assets.append(source.name)
     shutil.copy2(receipt_path, staging / receipt_path.name)
+    manifest_files = {}
+    for name in assets + [receipt_path.name]:
+        asset = staging / name
+        manifest_files[name] = {"bytes": asset.stat().st_size, "sha256": sha256_file(asset)}
+    (staging / "checkpoint-manifest.json").write_text(json.dumps({
+        "dataset": CHECKPOINT_DATASET_ID, "shot_published": shot_number,
+        "created_utc": utc_now(), "files": manifest_files,
+    }, indent=2))
     metadata = {
         "title": "Wan22 Six Shot Checkpoints",
         "id": CHECKPOINT_DATASET_ID,
-        "licenses": [{"name": "CC0-1.0"}],
+        "licenses": [{"name": "other"}],
         "isPrivate": True,
         "subtitle": "Private resumable intermediate video and final-frame checkpoints",
     }
