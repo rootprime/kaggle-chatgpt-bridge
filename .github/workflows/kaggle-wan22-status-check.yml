@@ -1,0 +1,78 @@
+name: Kaggle Wan2.2 one-shot status check
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE STATUS]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: ${{ github.event.issue.body }}
+    steps:
+      - name: Configure Kaggle CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle six
+          mkdir -p "$HOME/.kaggle" diagnostics output
+          python - <<'PY'
+          import json, os
+          p=os.path.expanduser("~/.kaggle/kaggle.json")
+          with open(p,"w") as f:
+              json.dump({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]},f)
+          os.chmod(p,0o600)
+          PY
+
+      - name: Read kernel status and logs once
+        shell: bash
+        run: |
+          set +e
+          KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
+          echo "Checking ${KERNEL_ID}"
+          kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
+          STATUS_RC=$?
+          echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
+          cat diagnostics/status.txt
+          kaggle kernels logs "$KERNEL_ID" > diagnostics/kernel-log.txt 2>&1
+          LOG_RC=$?
+          echo "logs_exit_code=$LOG_RC" >> diagnostics/kernel-log.txt
+          tail -c 20000 diagnostics/kernel-log.txt || true
+          if [ "$STATUS_RC" -eq 0 ] && grep -Eqi 'COMPLETE' diagnostics/status.txt; then
+            kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.txt 2>&1
+            cat diagnostics/output-retrieval.txt
+            if [ -s output/wan22_founder_i2v_receipt.json ] && [ -s output/wan22_founder_i2v.mp4 ]; then
+              python - <<'PY'
+          import json, os
+          with open("output/wan22_founder_i2v_receipt.json") as f: receipt=json.load(f)
+          size=os.path.getsize("output/wan22_founder_i2v.mp4")
+          print(json.dumps(receipt, indent=2))
+          print("MP4 bytes:", size)
+          if receipt.get("status") != "WAN22_FOUNDER_I2V_SUCCESS" or size < 100000:
+              raise SystemExit("Output failed receipt/size validation")
+          PY
+            fi
+          fi
+
+      - name: Upload status, logs, and any completed video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kaggle-wan22-status-${{ github.run_id }}
+          path: |
+            diagnostics/
+            output/wan22_founder_i2v.mp4
+            output/wan22_founder_i2v_receipt.json
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
