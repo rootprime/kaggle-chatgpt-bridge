@@ -10,6 +10,9 @@ REPORT = OUT / "wan22_six_shot_receipt.json"
 IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
 WIDTH, HEIGHT, FPS = 480, 832, 8
 FRAMES, STEPS = 33, 8
+SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))
+if SHOT_LIMIT not in (2, 6):
+    raise RuntimeError("WAN22_SHOT_LIMIT must be 2 for continuity validation or 6 for production.")
 GENERATION_ALERT_SECONDS = int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600"))
 STALL_ALERT_SECONDS = int(os.environ.get("WAN22_STALL_ALERT_SECONDS", "600"))
 INIT_TIMEOUT_SECONDS = int(os.environ.get("WAN22_INIT_TIMEOUT_SECONDS", "600"))
@@ -56,7 +59,7 @@ receipt = {
     "fps": FPS,
     "frames_per_shot": FRAMES,
     "steps": STEPS,
-    "shot_count": len(SHOTS),
+    "shot_count": SHOT_LIMIT,
     "identity_reference": "Founder Base Character image, reused for all six shots",
     "continuity": "previous shot exact final frame -> next shot start_image; founder image -> ref_pad_image",
     "watchdog_policy": "notification-only; never cancels or terminates generation",
@@ -229,7 +232,7 @@ def wait_for_prompt(base_url, prompt_id, proc, shot_number):
                 budget.finish("completed")
                 return current
 
-def stitch_shots(shot_paths):
+def stitch_shots(shot_paths, shot_limit):
     concat_list = OUT / "concat_shots.txt"
     prepared = []
     for index, source in enumerate(shot_paths):
@@ -245,7 +248,7 @@ def stitch_shots(shot_paths):
             path = trimmed
         prepared.append(path)
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in prepared))
-    final = OUT / "wan22_six_shot_final.mp4"
+    final = OUT / ("wan22_six_shot_final.mp4" if shot_limit == 6 else "wan22_2shot_continuity_test.mp4")
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-vf", "fps=24,scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p",
@@ -369,7 +372,7 @@ try:
     shot_paths = []
     previous_final = founder_path
 
-    for shot in SHOTS:
+    for shot in SHOTS[:SHOT_LIMIT]:
         number = shot["id"]
         video_path = OUT / f"shot_{number:02d}.mp4"
         final_frame = OUT / f"shot_{number:02d}_final.png"
@@ -444,18 +447,18 @@ try:
         previous_final = final_frame
         print("SHOT_CHECKPOINT_SAVED=" + json.dumps(record), flush=True)
 
-    final = stitch_shots(shot_paths)
+    final = stitch_shots(shot_paths, SHOT_LIMIT)
     probe = subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries",
         "format=duration,size:stream=codec_name,width,height,r_frame_rate", "-of", "json", str(final)
     ], text=True, timeout=60)
     receipt.update({
-        "status": "WAN22_SIX_SHOT_SUCCESS",
+        "status": "WAN22_SIX_SHOT_SUCCESS" if SHOT_LIMIT == 6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS",
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "output": final.name,
         "output_bytes": final.stat().st_size,
         "ffprobe": json.loads(probe),
-        "note": "Six sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
+        "note": f"{SHOT_LIMIT} sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
     })
     save()
     print(json.dumps(receipt, indent=2), flush=True)
