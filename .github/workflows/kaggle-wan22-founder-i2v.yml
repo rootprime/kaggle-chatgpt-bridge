@@ -2,6 +2,15 @@ name: Kaggle Wan 2.2 Founder Image-to-Video Test
 
 on:
   workflow_dispatch:
+    inputs:
+      shot_count:
+        description: "Run two connected shots for continuity validation, or all six for production"
+        required: true
+        type: choice
+        options:
+          - "2"
+          - "6"
+        default: "2"
   issues:
     types: [opened]
   pull_request:
@@ -21,6 +30,7 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
       KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-7
+      WAN22_SHOT_LIMIT: ${{ inputs.shot_count || '2' }}
 
     steps:
       - name: Checkout
@@ -84,6 +94,7 @@ jobs:
           compile(script,"main.py","exec")
           (root/"main.py").write_text(script)
           (root/"wan22_runtime.py").write_text(helper)
+          print("WAN22_SHOT_LIMIT", os.environ.get("WAN22_SHOT_LIMIT", "2"))
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
             "title":"chatgpt bridge wan22 six shot founder pipeline",
@@ -107,6 +118,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export WAN22_SHOT_LIMIT
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path("kernel/kernel-metadata.json")
+          metadata=json.loads(p.read_text())
+          metadata["title"]="chatgpt bridge wan22 " + os.environ.get("WAN22_SHOT_LIMIT","2") + " shot continuity"
+          p.write_text(json.dumps(metadata,indent=2))
+          script=Path("kernel/main.py")
+          content=script.read_text()
+          content=content.replace('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))', 'SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "'+os.environ.get("WAN22_SHOT_LIMIT","2")+'"))')
+          script.write_text(content)
+          PY
           kaggle kernels push -p kernel --accelerator NvidiaTeslaT4
 
       - name: Wait for Kaggle generation
@@ -148,12 +172,14 @@ jobs:
           cat output/wan22_six_shot_receipt.json
           python - <<'PY'
           import json, os
+          expected=int(os.environ.get("WAN22_SHOT_LIMIT","2"))
           with open("output/wan22_six_shot_receipt.json") as f: r=json.load(f)
-          if r.get("status")!="WAN22_SIX_SHOT_SUCCESS":
-              raise SystemExit("Wan 2.2 six-shot pipeline did not produce a validated output: "+str(r.get("status")))
-          if len([x for x in r.get("shots",[]) if x.get("status")=="SUCCESS"]) != 6:
-              raise SystemExit("Six-shot receipt does not contain six successful shot checkpoints")
-          p="output/wan22_six_shot_final.mp4"
+          expected_status="WAN22_SIX_SHOT_SUCCESS" if expected==6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS"
+          if r.get("status")!=expected_status:
+              raise SystemExit("Wan 2.2 continuity run did not produce a validated output: "+str(r.get("status")))
+          if len([x for x in r.get("shots",[]) if x.get("status")=="SUCCESS"]) != expected:
+              raise SystemExit(f"Receipt does not contain {expected} successful shot checkpoints")
+          p="output/wan22_six_shot_final.mp4" if expected==6 else "output/wan22_2shot_continuity_test.mp4"
           if not os.path.isfile(p) or os.path.getsize(p)<100000:
               raise SystemExit("Final MP4 missing or too small")
           print("Validated MP4:",os.path.getsize(p),"bytes")
@@ -166,6 +192,7 @@ jobs:
           name: wan22-founder-i2v-kaggle-t4
           path: |
             output/wan22_six_shot_final.mp4
+            output/wan22_2shot_continuity_test.mp4
             output/wan22_six_shot_receipt.json
             output/shot_*.mp4
             output/shot_*_final.png
