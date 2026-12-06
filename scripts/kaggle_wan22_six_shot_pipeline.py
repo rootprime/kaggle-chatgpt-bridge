@@ -426,7 +426,7 @@ try:
         ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if not valid_mp4(video_path):
             raise RuntimeError(f"Shot {number} failed MP4 validation.")
-        run(["ffmpeg", "-y", "-sseof", "-0.04", "-i", str(video_path), "-frames:v", "1", str(final_frame)],
+        run(["ffmpeg", "-y", "-sseof", "-1", "-i", str(video_path), "-vf", "reverse", "-frames:v", "1", str(final_frame)],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if not final_frame.is_file() or final_frame.stat().st_size < 1000:
             raise RuntimeError(f"Shot {number} final-frame extraction failed.")
