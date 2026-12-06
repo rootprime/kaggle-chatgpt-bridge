@@ -56,6 +56,16 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('"dataset_sources":["hrootwe/wan22-model-cache"]', workflow)
         self.assertIn('wan22_runtime.py', workflow)
 
+    def test_restored_receipt_is_captured_before_startup_save(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        restore = source.index("checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)")
+        capture = source.index('restored_receipt = json.loads(REPORT.read_text())', restore)
+        startup_save = source.index('receipt["notification_delivery"] = {"startup": startup_notice}', restore)
+        merge = source.index("for candidate in (restored_receipt, local_receipt_snapshot):", restore)
+        self.assertLess(restore, capture)
+        self.assertLess(capture, startup_save)
+        self.assertLess(startup_save, merge)
+
     def test_dataset_manifest_contract(self):
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()
         self.assertIn('manifest.json', helper)
