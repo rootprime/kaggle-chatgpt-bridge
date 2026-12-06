@@ -58,11 +58,18 @@ jobs:
           set -euo pipefail
           BASE="https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/$HF_REVISION/split_files"
           mkdir -p dataset/diffusion_models dataset/vae dataset/text_encoders
+          DOWNLOAD_STARTED_AT=$(date +%s)
           download_one() {
             local rel="$1"
             local dst="dataset/$rel"
-            echo "DOWNLOAD_START file=$rel utc=$(date -u +%FT%TZ)"
-            timeout --signal=TERM --kill-after=60 "$DOWNLOAD_TIMEOUT_SECONDS"               curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30               --output "$dst" "$BASE/$rel"
+            local elapsed=$(( $(date +%s) - DOWNLOAD_STARTED_AT ))
+            local remaining=$(( DOWNLOAD_TIMEOUT_SECONDS - elapsed ))
+            if [ "$remaining" -le 0 ]; then
+              echo "DOWNLOAD_STAGE_TIMEOUT before $rel"
+              exit 124
+            fi
+            echo "DOWNLOAD_START file=$rel utc=$(date -u +%FT%TZ) remaining_seconds=$remaining"
+            timeout --signal=TERM --kill-after=60 "$remaining" curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --output "$dst" "$BASE/$rel"
             test -s "$dst"
             echo "DOWNLOAD_COMPLETE file=$rel bytes=$(stat -c%s "$dst") sha256=$(sha256sum "$dst" | cut -d' ' -f1)"
           }
