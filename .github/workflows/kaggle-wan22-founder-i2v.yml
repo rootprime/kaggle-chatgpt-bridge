@@ -4,17 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       shot_count:
-        description: "Run the full six-shot production sequence, or two shots for diagnostics"
+        description: "Explicit manual dispatch only; use six shots for production"
         required: true
         type: choice
         options:
           - "2"
           - "6"
         default: "6"
-  issues:
-    types: [opened]
-  pull_request:
-    types: [closed]
 
 permissions:
   contents: read
@@ -22,7 +18,7 @@ permissions:
 
 jobs:
   wan22-founder-i2v:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE WAN22 LOWMEM TEST]')) || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.title, '[KAGGLE WAN22 DISPATCH]'))
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -137,10 +133,10 @@ jobs:
           p.write_text(json.dumps(metadata,indent=2))
           script=Path("kernel/main.py")
           content=script.read_text()
-          needle='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))'
+          needle='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))'
           if needle not in content:
               raise SystemExit("SHOT_LIMIT injection point missing; refusing to submit an incorrectly configured kernel")
-          replacement='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "'+os.environ.get("WAN22_SHOT_LIMIT","2")+'"))'
+          replacement='SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "'+os.environ.get("WAN22_SHOT_LIMIT","6")+'"))'
           content=content.replace(needle,replacement)
           if replacement not in content:
               raise SystemExit("Requested shot count was not injected into the Kaggle kernel")
