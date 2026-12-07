@@ -59,6 +59,14 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('"dataset_sources":["hrootwe/wan22-model-cache"]', workflow)
         self.assertIn('wan22_runtime.py', workflow)
 
+    def test_checkpoint_resume_requires_exact_predecessor_frame_hash(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        self.assertIn('existing.get("start_frame_sha256")', source)
+        self.assertIn('existing.get("start_frame_sha256") == current_start_sha256', source)
+        self.assertIn('"final_frame_sha256": hashlib.sha256(final_frame.read_bytes()).hexdigest()', source)
+        self.assertIn('RESUME_INVALIDATE shot=', source)
+        self.assertIn('RESUME_SKIP shot={number}; predecessor SHA-256 and checkpoint files validated', source)
+
     def test_restored_receipt_is_captured_before_startup_save(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         restore = source.index("checkpoint_restore = restore_checkpoint_dataset(OUT, REPORT)")
