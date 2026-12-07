@@ -92,6 +92,7 @@ jobs:
               "33_frames_per_shot": "FRAMES, STEPS = 33, 8" in pipeline,
               "separate_identity_conditioning": '"ref_pad_image": ["7", 0]' in pipeline,
               "sequential_start_frame": '"start_image": ["13", 0]' in pipeline,
+              "checkpoint_chain_hash_guard": 'existing.get("start_frame_sha256") == current_start_sha256' in pipeline and '"final_frame_sha256": hashlib.sha256(final_frame.read_bytes()).hexdigest()' in pipeline,
               "notification_only_watchdog": "notification_only; generation continues" in pipeline and "never cancels or terminates" in helper,
               "optional_checkpoint_auth": "DURABLE_CHECKPOINTS_DISABLED" in helper,
               "founder_reference_preserved": image_value in bundled,
