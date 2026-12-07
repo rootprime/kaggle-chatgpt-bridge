@@ -55,29 +55,48 @@ jobs:
           if not meta_path.is_file():
               raise SystemExit("Kaggle metadata was not retrieved; refusing to publish.")
           metadata=json.loads(meta_path.read_text())
-          old_path=root/metadata.get("code_file","")
-          if not old_path.is_file():
-              candidates=list(root.glob("*.py"))
-              if len(candidates)!=1:
-                  raise SystemExit(f"Expected one pulled script; found {[p.name for p in candidates]}")
-              old_path=candidates[0]
-          if old_path.suffix==".ipynb":
-              old_notebook=json.loads(old_path.read_text())
-              old_source="\n".join(
-                  "".join(cell.get("source",[]))
-                  for cell in old_notebook.get("cells",[])
-                  if cell.get("cell_type")=="code"
-              )
-          else:
-              old_source=old_path.read_text()
-          old_tree=ast.parse(old_source)
+          preferred=root/metadata.get("code_file","")
+          candidates=[]
+          if preferred.is_file():
+              candidates.append(preferred)
+          for candidate in sorted(list(root.glob("*.ipynb"))+list(root.glob("*.py"))):
+              if candidate not in candidates:
+                  candidates.append(candidate)
+
+          def source_from(path):
+              if path.suffix==".ipynb":
+                  notebook=json.loads(path.read_text())
+                  return "\\n".join(
+                      "".join(cell.get("source",[]))
+                      for cell in notebook.get("cells",[])
+                      if cell.get("cell_type")=="code"
+                  )
+              return path.read_text()
+
+          old_path=None
+          old_source=None
           image_value=None
-          for node in ast.walk(old_tree):
-              if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="IMAGE_B64" for t in node.targets):
-                  image_value=ast.literal_eval(node.value)
-                  break
-          if not isinstance(image_value,str) or len(image_value)<10000:
-              raise SystemExit("Founder reference image missing or too small; refusing to lose identity reference.")
+          inspected=[]
+          for candidate in candidates:
+              try:
+                  candidate_source=source_from(candidate)
+                  candidate_tree=ast.parse(candidate_source)
+                  candidate_image=None
+                  for node in ast.walk(candidate_tree):
+                      if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="IMAGE_B64" for t in node.targets):
+                          candidate_image=ast.literal_eval(node.value)
+                          break
+                  inspected.append({"file":candidate.name,"source_chars":len(candidate_source),"image_chars":len(candidate_image) if isinstance(candidate_image,str) else 0})
+                  if isinstance(candidate_image,str) and len(candidate_image)>=10000:
+                      old_path=candidate
+                      old_source=candidate_source
+                      image_value=candidate_image
+                      break
+              except Exception as exc:
+                  inspected.append({"file":candidate.name,"error":repr(exc)})
+          if old_path is None:
+              raise SystemExit("Founder reference image missing or too small in all pulled source files; inspected="+json.dumps(inspected))
+          print("FOUNDER_REFERENCE_SOURCE="+json.dumps({"file":old_path.name,"image_chars":len(image_value),"inspected":inspected}))
 
           pipeline=Path("scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
           if pipeline.count("__CHARACTER_IMAGE_BASE64__") != 1:
