@@ -134,9 +134,26 @@ def _dataset_exists() -> bool:
     return CHECKPOINT_DATASET_ID.lower() in (result.stdout + result.stderr).lower()
 
 
+def _checkpoint_auth_available() -> bool:
+    """Return False when optional checkpoint credentials are not configured."""
+    try:
+        _configure_kaggle_cli()
+        return True
+    except RuntimeError as exc:
+        print("DURABLE_CHECKPOINTS_DISABLED=" + str(exc), flush=True)
+        return False
+
+
 def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
-    """Restore shot MP4s, final frames and receipt from the private Dataset."""
-    _configure_kaggle_cli()
+    """Restore shot MP4s, final frames and receipt when checkpoint auth is available."""
+    if not _checkpoint_auth_available():
+        return {
+            "dataset": CHECKPOINT_DATASET_ID,
+            "restored_shots": [],
+            "created": False,
+            "durable": False,
+            "reason": "KAGGLE_USERNAME/KAGGLE_KEY not configured",
+        }
     if not _dataset_exists():
         print("CHECKPOINT_DATASET_EMPTY; first production run will create it.", flush=True)
         return {"dataset": CHECKPOINT_DATASET_ID, "restored_shots": [], "created": False}
@@ -175,8 +192,22 @@ def restore_checkpoint_dataset(output_dir: Path, receipt_path: Path) -> dict:
 
 
 def publish_checkpoint_dataset(output_dir: Path, receipt_path: Path, shot_number: int) -> dict:
-    """Version the private checkpoint Dataset after every accepted shot."""
-    _configure_kaggle_cli()
+    """Version the private checkpoint Dataset when checkpoint auth is available."""
+    if not _checkpoint_auth_available():
+        print(
+            "DURABLE_CHECKPOINT_SKIPPED=" + json.dumps({
+                "shot": shot_number,
+                "reason": "KAGGLE_USERNAME/KAGGLE_KEY not configured",
+            }),
+            flush=True,
+        )
+        return {
+            "dataset": CHECKPOINT_DATASET_ID,
+            "shot": shot_number,
+            "published": False,
+            "durable": False,
+            "reason": "KAGGLE_USERNAME/KAGGLE_KEY not configured",
+        }
     staging = output_dir / ".checkpoint_publish"
     if staging.exists():
         shutil.rmtree(staging)
