@@ -1,0 +1,176 @@
+name: Publish Wan 2.2 Kaggle version without running
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-no-run:
+    if: github.event.issue.user.login == 'rootprime' && startsWith(github.event.issue.title, '[KAGGLE PUBLISH NO-RUN]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+      KERNEL_SLUG: ${{ github.event.issue.body }}
+    steps:
+      - name: Checkout production source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Configure Kaggle CLI and retrieve current version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]
+          test -n "$KAGGLE_USERNAME"
+          test -n "$KAGGLE_KEY"
+          python -m pip install --upgrade kaggle
+          mkdir -p "$HOME/.kaggle" kernel verify
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path.home()/".kaggle"/"kaggle.json"
+          p.write_text(json.dumps({"username":os.environ["KAGGLE_USERNAME"],"key":os.environ["KAGGLE_KEY"]}))
+          p.chmod(0o600)
+          PY
+          KERNEL_ID="$KAGGLE_USERNAME/$KERNEL_SLUG"
+          kaggle kernels pull "$KERNEL_ID" -p kernel -m
+          echo "Pulled current saved Kaggle source and metadata."
+      - name: Rebuild next version from validated repository source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import ast, json, os
+          from pathlib import Path
+
+          root=Path("kernel")
+          meta_path=root/"kernel-metadata.json"
+          if not meta_path.is_file():
+              raise SystemExit("Kaggle metadata was not retrieved; refusing to publish.")
+          metadata=json.loads(meta_path.read_text())
+          old_path=root/metadata.get("code_file","")
+          if not old_path.is_file():
+              candidates=list(root.glob("*.py"))
+              if len(candidates)!=1:
+                  raise SystemExit(f"Expected one pulled script; found {[p.name for p in candidates]}")
+              old_path=candidates[0]
+          old_tree=ast.parse(old_path.read_text())
+          image_value=None
+          for node in ast.walk(old_tree):
+              if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="IMAGE_B64" for t in node.targets):
+                  image_value=ast.literal_eval(node.value)
+                  break
+          if not isinstance(image_value,str) or len(image_value)<10000:
+              raise SystemExit("Founder reference image missing or too small; refusing to lose identity reference.")
+
+          pipeline=Path("scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+          if pipeline.count("__CHARACTER_IMAGE_BASE64__") != 1:
+              raise SystemExit("Expected exactly one founder image placeholder.")
+          pipeline=pipeline.replace("__CHARACTER_IMAGE_BASE64__",image_value)
+          helper=Path("scripts/wan22_runtime.py").read_text()
+          bootstrap=(
+              "import sys, types\\n"
+              "_wan22_runtime = types.ModuleType('wan22_runtime')\\n"
+              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\\n"
+              "sys.modules['wan22_runtime'] = _wan22_runtime\\n"
+          )
+          bundled=bootstrap+pipeline
+          tree=ast.parse(bundled)
+          shot_node=next((n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="SHOTS" for t in n.targets)),None)
+          if shot_node is None or len(ast.literal_eval(shot_node.value))!=6:
+              raise SystemExit("Production source must define exactly six shots.")
+          checks={
+              "six_shot_default": 'SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))' in pipeline,
+              "portrait_480x832": "WIDTH, HEIGHT, FPS = 480, 832, 8" in pipeline,
+              "33_frames_per_shot": "FRAMES, STEPS = 33, 8" in pipeline,
+              "separate_identity_conditioning": '"ref_pad_image": ["7", 0]' in pipeline,
+              "sequential_start_frame": '"start_image": ["13", 0]' in pipeline,
+              "notification_only_watchdog": "notification_only; generation continues" in pipeline and "never cancels or terminates" in helper,
+              "optional_checkpoint_auth": "DURABLE_CHECKPOINTS_DISABLED" in helper,
+              "founder_reference_preserved": image_value in bundled,
+          }
+          if not all(checks.values()):
+              raise SystemExit("Production preflight failed: "+json.dumps(checks))
+          compile(bundled,"main.py","exec")
+          (root/"main.py").write_text(bundled)
+          if old_path.name!="main.py":
+              old_path.unlink()
+
+          username=os.environ["KAGGLE_USERNAME"]
+          slug=os.environ["KERNEL_SLUG"]
+          metadata.update({
+              "id":username+"/"+slug,
+              "code_file":"main.py",
+              "language":"python",
+              "kernel_type":"script",
+              "is_private":True,
+              "enable_gpu":True,
+              "machine_shape":"NvidiaTeslaT4",
+              "enable_internet":True,
+          })
+          datasets=list(metadata.get("dataset_sources",[]))
+          if "hrootwe/wan22-model-cache" not in datasets:
+              datasets.append("hrootwe/wan22-model-cache")
+          metadata["dataset_sources"]=datasets
+          metadata.setdefault("competition_sources",[])
+          metadata.setdefault("kernel_sources",[])
+          metadata.setdefault("model_sources",[])
+          meta_path.write_text(json.dumps(metadata,indent=2))
+          print("PREFLIGHT="+json.dumps(checks,sort_keys=True))
+          print("Prepared private six-shot script kernel; founder identity reference retained.")
+          print("No generation has been started.")
+          PY
+      - name: Save next Kaggle version without executing
+        shell: bash
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p kernel --no-run
+      - name: Verify saved source by pulling latest version
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="$KAGGLE_USERNAME/$KERNEL_SLUG"
+          kaggle kernels pull "$KERNEL_ID" -p verify -m
+          python - <<'PY'
+          import ast, json
+          from pathlib import Path
+          root=Path("verify")
+          meta=json.loads((root/"kernel-metadata.json").read_text())
+          p=root/meta["code_file"]
+          if not p.is_file():
+              candidates=list(root.glob("*.py"))
+              if len(candidates)!=1: raise SystemExit("Could not identify saved script after pull.")
+              p=candidates[0]
+          source=p.read_text()
+          ast.parse(source)
+          image=None
+          for n in ast.walk(ast.parse(source)):
+              if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="IMAGE_B64" for t in n.targets):
+                  image=ast.literal_eval(n.value); break
+          required=[
+              'SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))',
+              '"start_image": ["13", 0]',
+              '"ref_pad_image": ["7", 0]',
+              "WAN22_SIX_SHOT_SUCCESS",
+          ]
+          missing=[x for x in required if x not in source]
+          if missing: raise SystemExit("Saved Kaggle version missing markers: "+repr(missing))
+          if not isinstance(image,str) or len(image)<10000:
+              raise SystemExit("Saved Kaggle version lost founder reference image.")
+          print(json.dumps({"saved":True,"kernel_id":meta["id"],"code_file":p.name,"founder_reference_chars":len(image),"six_shot_default":True,"gpu_execution_started":False}))
+          PY
+      - name: Upload published source snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan22-next-kaggle-version-source
+          path: kernel/
+          if-no-files-found: warn
+          retention-days: 14
