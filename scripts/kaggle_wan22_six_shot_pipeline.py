@@ -385,11 +385,46 @@ try:
         video_path = OUT / f"shot_{number:02d}.mp4"
         final_frame = OUT / f"shot_{number:02d}_final.png"
         existing = completed.get(number)
-        if existing and valid_mp4(video_path) and final_frame.is_file():
-            print(f"RESUME_SKIP shot={number}; validated checkpoint exists", flush=True)
+        current_start_sha256 = hashlib.sha256(previous_final.read_bytes()).hexdigest()
+        checkpoint_chain_matches = bool(
+            existing
+            and existing.get("start_frame_sha256")
+            and existing.get("start_frame_sha256") == current_start_sha256
+        )
+        checkpoint_files_valid = bool(
+            existing
+            and valid_mp4(video_path)
+            and final_frame.is_file()
+            and final_frame.stat().st_size >= 1000
+        )
+        recorded_final_sha256 = existing.get("final_frame_sha256") if existing else None
+        checkpoint_final_matches = bool(
+            checkpoint_files_valid
+            and (
+                not recorded_final_sha256
+                or recorded_final_sha256 == hashlib.sha256(final_frame.read_bytes()).hexdigest()
+            )
+        )
+        if checkpoint_chain_matches and checkpoint_final_matches:
+            print(
+                f"RESUME_SKIP shot={number}; predecessor SHA-256 and checkpoint files validated",
+                flush=True,
+            )
             shot_paths.append(video_path)
             previous_final = final_frame
             continue
+        if existing:
+            reasons = []
+            if not checkpoint_chain_matches:
+                reasons.append("predecessor_frame_hash_mismatch_or_missing")
+            if not checkpoint_files_valid:
+                reasons.append("checkpoint_file_validation_failed")
+            elif not checkpoint_final_matches:
+                reasons.append("final_frame_hash_mismatch")
+            print(
+                f"RESUME_INVALIDATE shot={number}; reasons={','.join(reasons)}; regenerating this shot",
+                flush=True,
+            )
 
         prompt = (
             "Create one continuous cinematic anime-realism image-to-video shot for a premium 2027 AI-agent explainer. "
@@ -436,7 +471,8 @@ try:
             "shot": number, "status": "SUCCESS", "prompt_id": prompt_id,
             "video": video_path.name, "video_bytes": video_path.stat().st_size,
             "final_frame": final_frame.name, "final_frame_bytes": final_frame.stat().st_size,
-            "start_frame": str(previous_final), "start_frame_sha256": hashlib.sha256(previous_final.read_bytes()).hexdigest(),
+            "start_frame": str(previous_final), "start_frame_sha256": current_start_sha256,
+            "final_frame_sha256": hashlib.sha256(final_frame.read_bytes()).hexdigest(),
             "identity_reference": founder_path.name, "identity_reference_sha256": hashlib.sha256(founder_path.read_bytes()).hexdigest(),
             "prompt": prompt, "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
             "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "final_frame_extracted": True},
