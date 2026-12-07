@@ -99,17 +99,36 @@ jobs:
           if not all(checks.values()):
               raise SystemExit("Production preflight failed: "+json.dumps(checks))
           compile(bundled,"main.py","exec")
-          (root/"main.py").write_text(bundled)
-          if old_path.name!="main.py":
+          notebook={
+              "cells":[{
+                  "cell_type":"code",
+                  "execution_count":None,
+                  "metadata":{},
+                  "outputs":[],
+                  "source":bundled.splitlines(keepends=True),
+              }],
+              "metadata":{
+                  "kernelspec":{"display_name":"Python 3","language":"python","name":"python3"},
+                  "language_info":{"name":"python"},
+              },
+              "nbformat":4,
+              "nbformat_minor":5,
+          }
+          notebook_path=root/"main.ipynb"
+          notebook_path.write_text(json.dumps(notebook,ensure_ascii=False))
+          if old_path.resolve()!=notebook_path.resolve() and old_path.exists():
               old_path.unlink()
+          stale_script=root/"main.py"
+          if stale_script.exists():
+              stale_script.unlink()
 
           username=os.environ["KAGGLE_USERNAME"]
           slug=os.environ["KERNEL_SLUG"]
           metadata.update({
               "id":username+"/"+slug,
-              "code_file":"main.py",
+              "code_file":"main.ipynb",
               "language":"python",
-              "kernel_type":"script",
+              "kernel_type":"notebook",
               "is_private":True,
               "enable_gpu":True,
               "machine_shape":"NvidiaTeslaT4",
@@ -145,10 +164,14 @@ jobs:
           meta=json.loads((root/"kernel-metadata.json").read_text())
           p=root/meta["code_file"]
           if not p.is_file():
-              candidates=list(root.glob("*.py"))
-              if len(candidates)!=1: raise SystemExit("Could not identify saved script after pull.")
-              p=candidates[0]
-          source=p.read_text()
+              raise SystemExit("Saved Kaggle code_file is missing after pull.")
+          if p.suffix==".ipynb":
+              notebook=json.loads(p.read_text())
+              if notebook.get("nbformat")!=4 or not notebook.get("cells"):
+                  raise SystemExit("Saved notebook is not valid nbformat v4.")
+              source="\n".join("".join(c.get("source",[])) for c in notebook["cells"] if c.get("cell_type")=="code")
+          else:
+              source=p.read_text()
           ast.parse(source)
           image=None
           for n in ast.walk(ast.parse(source)):
@@ -164,7 +187,7 @@ jobs:
           if missing: raise SystemExit("Saved Kaggle version missing markers: "+repr(missing))
           if not isinstance(image,str) or len(image)<10000:
               raise SystemExit("Saved Kaggle version lost founder reference image.")
-          print(json.dumps({"saved":True,"kernel_id":meta["id"],"code_file":p.name,"founder_reference_chars":len(image),"six_shot_default":True,"gpu_execution_started":False}))
+          print(json.dumps({"saved":True,"kernel_id":meta["id"],"code_file":p.name,"kernel_type":meta.get("kernel_type"),"founder_reference_chars":len(image),"six_shot_default":True,"gpu_execution_started":False}))
           PY
       - name: Upload published source snapshot
         if: always()
