@@ -61,7 +61,16 @@ jobs:
               if len(candidates)!=1:
                   raise SystemExit(f"Expected one pulled script; found {[p.name for p in candidates]}")
               old_path=candidates[0]
-          old_tree=ast.parse(old_path.read_text())
+          if old_path.suffix==".ipynb":
+              old_notebook=json.loads(old_path.read_text())
+              old_source="\n".join(
+                  "".join(cell.get("source",[]))
+                  for cell in old_notebook.get("cells",[])
+                  if cell.get("cell_type")=="code"
+              )
+          else:
+              old_source=old_path.read_text()
+          old_tree=ast.parse(old_source)
           image_value=None
           for node in ast.walk(old_tree):
               if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="IMAGE_B64" for t in node.targets):
