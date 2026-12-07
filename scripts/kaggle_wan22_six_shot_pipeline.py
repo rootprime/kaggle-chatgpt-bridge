@@ -10,7 +10,7 @@ REPORT = OUT / "wan22_six_shot_receipt.json"
 IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
 WIDTH, HEIGHT, FPS = 480, 832, 8
 FRAMES, STEPS = 33, 8
-SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "2"))
+SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))
 if SHOT_LIMIT not in (2, 6):
     raise RuntimeError("WAN22_SHOT_LIMIT must be 2 for continuity validation or 6 for production.")
 GENERATION_ALERT_SECONDS = int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600"))
