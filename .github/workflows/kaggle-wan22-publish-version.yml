@@ -76,10 +76,10 @@ jobs:
           pipeline=pipeline.replace("__CHARACTER_IMAGE_BASE64__",image_value)
           helper=Path("scripts/wan22_runtime.py").read_text()
           bootstrap=(
-              "import sys, types\\n"
-              "_wan22_runtime = types.ModuleType('wan22_runtime')\\n"
-              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\\n"
-              "sys.modules['wan22_runtime'] = _wan22_runtime\\n"
+              "import sys, types\n"
+              "_wan22_runtime = types.ModuleType('wan22_runtime')\n"
+              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\n"
+              "sys.modules['wan22_runtime'] = _wan22_runtime\n"
           )
           bundled=bootstrap+pipeline
           tree=ast.parse(bundled)
