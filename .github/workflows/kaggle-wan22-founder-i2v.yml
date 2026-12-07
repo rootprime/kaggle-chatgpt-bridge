@@ -91,9 +91,19 @@ jobs:
           image=base64.b64encode(Path("output/founder_reference.jpg").read_bytes()).decode("ascii")
           if len(image)<10000: raise RuntimeError("Founder image payload unexpectedly small")
           script=script.replace("__CHARACTER_IMAGE_BASE64__",image)
-          compile(script,"main.py","exec")
-          (root/"main.py").write_text(script)
-          (root/"wan22_runtime.py").write_text(helper)
+          # Kaggle script kernels may execute only code_file; do not rely on
+          # sibling .py files being placed on sys.path. Embed the helper as a
+          # real module before the pipeline's "from wan22_runtime import ...".
+          bootstrap = (
+              "import sys, types\\n"
+              "_wan22_runtime = types.ModuleType('wan22_runtime')\\n"
+              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\\n"
+              "sys.modules['wan22_runtime'] = _wan22_runtime\\n"
+          )
+          bundled = bootstrap + script
+          compile(bundled,"main.py","exec")
+          (root/"main.py").write_text(bundled)
+          print("Bundled runtime helper into main.py; no sibling-module import required.")
           print("WAN22_SHOT_LIMIT", os.environ.get("WAN22_SHOT_LIMIT", "2"))
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
