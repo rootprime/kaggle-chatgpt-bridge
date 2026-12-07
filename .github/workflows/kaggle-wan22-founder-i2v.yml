@@ -95,10 +95,10 @@ jobs:
           # sibling .py files being placed on sys.path. Embed the helper as a
           # real module before the pipeline's "from wan22_runtime import ...".
           bootstrap = (
-              "import sys, types\\n"
-              "_wan22_runtime = types.ModuleType('wan22_runtime')\\n"
-              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\\n"
-              "sys.modules['wan22_runtime'] = _wan22_runtime\\n"
+              "import sys, types\n"
+              "_wan22_runtime = types.ModuleType('wan22_runtime')\n"
+              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\n"
+              "sys.modules['wan22_runtime'] = _wan22_runtime\n"
           )
           bundled = bootstrap + script
           compile(bundled,"main.py","exec")
@@ -163,7 +163,7 @@ jobs:
               echo "Kaggle kernel entered a terminal error/cancel state; collecting any saved output files before failing."
               kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
               kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
-              find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
+              find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
               cat output/kaggle-kernel.log
               exit 1
             fi
@@ -173,7 +173,7 @@ jobs:
             echo "Kaggle kernel did not complete within the 5 hour 45 minute orchestration window; collecting any saved outputs and logs."
             kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
-            find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
+            find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
             cat output/kaggle-kernel.log
             exit 1
           fi
