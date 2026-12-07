@@ -139,8 +139,13 @@ def _checkpoint_auth_available() -> bool:
     try:
         _configure_kaggle_cli()
         return True
-    except RuntimeError as exc:
-        print("DURABLE_CHECKPOINTS_DISABLED=" + str(exc), flush=True)
+    except Exception as exc:
+        # Checkpoint persistence is optional; never block video generation on it.
+        print(
+            "DURABLE_CHECKPOINTS_DISABLED="
+            + type(exc).__name__ + ": " + str(exc),
+            flush=True,
+        )
         return False
 
 
