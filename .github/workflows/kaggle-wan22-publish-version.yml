@@ -30,7 +30,7 @@ jobs:
           [[ "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]
           test -n "$KAGGLE_USERNAME"
           test -n "$KAGGLE_KEY"
-          python -m pip install --upgrade kaggle
+          python -m pip install --upgrade kaggle six
           mkdir -p "$HOME/.kaggle" kernel verify
           python - <<'PY'
           import json, os
