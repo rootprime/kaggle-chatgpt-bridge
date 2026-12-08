@@ -50,30 +50,47 @@ jobs:
             exit 2
           fi
           KERNEL_ID="$KAGGLE_USERNAME/$KERNEL_SLUG"
-          set +e
-          kaggle kernels status "$KERNEL_ID" > diagnostics/status.txt 2>&1
-          STATUS_RC=$?
+          # Sample the scheduler repeatedly. This is read-only: no submit,
+          # cancel, push, or rerun command is issued from this observer.
+          : > diagnostics/status-samples.txt
+          STATUS_RC=0
+          STATE="UNKNOWN"
+          for sample in $(seq 1 10); do
+            SAMPLE_FILE="diagnostics/status-${sample}.txt"
+            set +e
+            kaggle kernels status "$KERNEL_ID" > "$SAMPLE_FILE" 2>&1
+            STATUS_RC=$?
+            set -e
+            printf 'sample=%s utc=%s rc=%s ' "$sample" "$(date -u +%FT%TZ)" "$STATUS_RC" >> diagnostics/status-samples.txt
+            tr '\n' ' ' < "$SAMPLE_FILE" >> diagnostics/status-samples.txt
+            printf '\n' >> diagnostics/status-samples.txt
+            if [ "$STATUS_RC" -ne 0 ]; then
+              STATE="UNKNOWN"
+            elif grep -Eqi 'QUEUED' "$SAMPLE_FILE"; then
+              STATE="QUEUED"
+            elif grep -Eqi 'RUNNING|INITIALIZING|PENDING' "$SAMPLE_FILE"; then
+              STATE="RUNNING"
+            elif grep -Eqi 'COMPLETE' "$SAMPLE_FILE"; then
+              STATE="COMPLETE"
+            elif grep -Eqi 'ERROR|CANCEL' "$SAMPLE_FILE"; then
+              STATE="TERMINAL"
+            else
+              STATE="UNKNOWN"
+            fi
+            echo "sample=$sample state=$STATE"
+            if [ "$STATE" = "COMPLETE" ] || [ "$STATE" = "TERMINAL" ] || [ "$STATE" = "UNKNOWN" ]; then
+              break
+            fi
+            if [ "$sample" -lt 10 ]; then sleep 30; fi
+          done
+          cp "diagnostics/status-${sample}.txt" diagnostics/status.txt
           kaggle kernels logs "$KERNEL_ID" > diagnostics/kernel-log.txt 2>&1
           LOG_RC=$?
-          set -e
           echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
           echo "logs_exit_code=$LOG_RC" >> diagnostics/kernel-log.txt
+          cat diagnostics/status-samples.txt
           cat diagnostics/status.txt
           tail -c 20000 diagnostics/kernel-log.txt || true
-
-          if [ "$STATUS_RC" -ne 0 ]; then
-            STATE="UNKNOWN"
-          elif grep -Eqi 'QUEUED' diagnostics/status.txt; then
-            STATE="QUEUED"
-          elif grep -Eqi 'RUNNING|INITIALIZING|PENDING' diagnostics/status.txt; then
-            STATE="RUNNING"
-          elif grep -Eqi 'COMPLETE' diagnostics/status.txt; then
-            STATE="COMPLETE"
-          elif grep -Eqi 'ERROR|CANCEL' diagnostics/status.txt; then
-            STATE="TERMINAL"
-          else
-            STATE="UNKNOWN"
-          fi
           echo "state=$STATE" >> "$GITHUB_OUTPUT"
           {
             echo "## Kaggle kernel observer"
