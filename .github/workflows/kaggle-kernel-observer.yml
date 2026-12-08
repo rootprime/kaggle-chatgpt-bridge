@@ -22,7 +22,8 @@ jobs:
     env:
       KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-      KERNEL_SLUG: ${{ github.event_name == 'issues' && github.event.issue.body || 'chatgpt-bridge-wan22-founder-i2v-7' }}
+      KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-7
+      ISSUE_BODY: ${{ github.event_name == 'issues' && github.event.issue.body || '' }}
     steps:
       - name: Configure Kaggle CLI
         shell: bash
@@ -45,6 +46,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ -n "$ISSUE_BODY" ]; then
+            KERNEL_SLUG="$(printf '%s' "$ISSUE_BODY" | grep -oE 'chatgpt-bridge-wan22-founder-i2v-[0-9]+' | head -n 1 || true)"
+            if [ -z "$KERNEL_SLUG" ]; then
+              echo "Issue body must contain the exact Kaggle kernel slug."
+              exit 2
+            fi
+          fi
           if [[ ! "$KERNEL_SLUG" =~ ^chatgpt-bridge-wan22-founder-i2v-[0-9]+$ ]]; then
             echo "Invalid kernel slug: $KERNEL_SLUG"
             exit 2
@@ -62,8 +70,8 @@ jobs:
             STATUS_RC=$?
             set -e
             printf 'sample=%s utc=%s rc=%s ' "$sample" "$(date -u +%FT%TZ)" "$STATUS_RC" >> diagnostics/status-samples.txt
-            tr '\n' ' ' < "$SAMPLE_FILE" >> diagnostics/status-samples.txt
-            printf '\n' >> diagnostics/status-samples.txt
+            tr '\\n' ' ' < "$SAMPLE_FILE" >> diagnostics/status-samples.txt
+            printf '\\n' >> diagnostics/status-samples.txt
             if [ "$STATUS_RC" -ne 0 ]; then
               STATE="UNKNOWN"
             elif grep -Eqi 'QUEUED' "$SAMPLE_FILE"; then
@@ -84,8 +92,10 @@ jobs:
             if [ "$sample" -lt 10 ]; then sleep 30; fi
           done
           cp "diagnostics/status-${sample}.txt" diagnostics/status.txt
+          set +e
           kaggle kernels logs "$KERNEL_ID" > diagnostics/kernel-log.txt 2>&1
           LOG_RC=$?
+          set -e
           echo "status_exit_code=$STATUS_RC" >> diagnostics/status.txt
           echo "logs_exit_code=$LOG_RC" >> diagnostics/kernel-log.txt
           cat diagnostics/status-samples.txt
