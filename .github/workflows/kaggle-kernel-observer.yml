@@ -87,8 +87,23 @@ jobs:
           if [ "$STATE" = "COMPLETE" ]; then
             kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.log 2>&1
             cat diagnostics/output-retrieval.log
+            BOOTSTRAP="output/wan22_bootstrap_diagnostic.json"
             RECEIPT="output/wan22_six_shot_receipt.json"
             VIDEO="output/wan22_six_shot_final.mp4"
+            if [ -s "$BOOTSTRAP" ]; then
+              echo "Notebook bootstrap diagnostic retrieved:"
+              cat "$BOOTSTRAP"
+              {
+                echo ""
+                echo "### Notebook bootstrap diagnostic"
+                echo '```json'
+                cat "$BOOTSTRAP"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No notebook-cell bootstrap marker was retrieved; this distinguishes a cell that never started from a pipeline-stage failure."
+              echo "- Bootstrap marker: **missing**" >> "$GITHUB_STEP_SUMMARY"
+            fi
             if [ -s "$RECEIPT" ] && [ -s "$VIDEO" ]; then
               python - <<'PY'
           import json, os
@@ -114,6 +129,7 @@ jobs:
           name: kaggle-kernel-observer-${{ github.run_id }}
           path: |
             diagnostics/
+            output/wan22_bootstrap_diagnostic.json
             output/wan22_six_shot_final.mp4
             output/wan22_six_shot_receipt.json
           if-no-files-found: warn
