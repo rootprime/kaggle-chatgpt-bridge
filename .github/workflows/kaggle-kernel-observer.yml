@@ -77,7 +77,7 @@ jobs:
           echo "state=$STATE" >> "$GITHUB_OUTPUT"
           {
             echo "## Kaggle kernel observer"
-            echo "- Kernel: `$KERNEL_ID`"
+            echo "- Kernel: ${KERNEL_ID}"
             echo "- Observed state: **$STATE**"
             echo "- Status command exit: $STATUS_RC"
             echo "- Logs command exit: $LOG_RC"
