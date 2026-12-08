@@ -104,10 +104,24 @@ jobs:
           pipeline=pipeline.replace("__CHARACTER_IMAGE_BASE64__",image_value)
           helper=Path("scripts/wan22_runtime.py").read_text()
           bootstrap=(
-              "import sys, types\n"
-              "_wan22_runtime = types.ModuleType('wan22_runtime')\n"
-              "exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\n"
+              "import json as _wan22_json, sys as _wan22_sys, traceback as _wan22_traceback, types as _wan22_types\n"
+              "from pathlib import Path as _wan22_Path\n"
+              "_wan22_diag_dir = _wan22_Path('/kaggle/working')\n"
+              "_wan22_diag_dir.mkdir(parents=True, exist_ok=True)\n"
+              "_wan22_diag_file = _wan22_diag_dir / 'wan22_bootstrap_diagnostic.json'\n"
+              "def _wan22_mark(stage, **extra):\n"
+              "    payload = {'stage': stage, 'python': _wan22_sys.version, **extra}\n"
+              "    _wan22_diag_file.write_text(_wan22_json.dumps(payload, indent=2))\n"
+              "    print('WAN22_BOOTSTRAP=' + _wan22_json.dumps(payload), flush=True)\n"
+              "_wan22_mark('NOTEBOOK_CELL_STARTED')\n"
+              "_wan22_runtime = _wan22_types.ModuleType('wan22_runtime')\n"
+              "try:\n"
+              "    exec(compile(" + repr(helper) + ", 'wan22_runtime.py', 'exec'), _wan22_runtime.__dict__)\n"
+              "except BaseException as _wan22_exc:\n"
+              "    _wan22_mark('RUNTIME_HELPER_IMPORT_FAILED', error=repr(_wan22_exc), traceback=_wan22_traceback.format_exc())\n"
+              "    raise\n"
               "sys.modules['wan22_runtime'] = _wan22_runtime\n"
+              "_wan22_mark('RUNTIME_HELPER_READY')\n"
           )
           bundled=bootstrap+pipeline
           tree=ast.parse(bundled)
@@ -133,6 +147,7 @@ jobs:
                   "cell_type":"code",
                   "execution_count":None,
                   "metadata":{},
+                  "id":"wan22-production-main",
                   "outputs":[],
                   "source":bundled.splitlines(keepends=True),
               }],
