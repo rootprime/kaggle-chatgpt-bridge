@@ -40,7 +40,7 @@ jobs:
           os.chmod(p,0o600)
           PY
 
-      - name: Read current status and logs once (never resubmit)
+      - name: Read last executed-version status and logs (never resubmit)
         id: observe
         shell: bash
         run: |
@@ -118,8 +118,9 @@ jobs:
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
             else
-              echo "No notebook-cell bootstrap marker was retrieved; this distinguishes a cell that never started from a pipeline-stage failure."
-              echo "- Bootstrap marker: **missing**" >> "$GITHUB_STEP_SUMMARY"
+              echo "No notebook-cell bootstrap marker was retrieved. IMPORTANT: this kernel was most recently published with --no-run, so COMPLETE/logs may describe an older executed version; this does not prove the current saved draft was executed."
+              echo "- Bootstrap marker: **missing / execution not verified**" >> "$GITHUB_STEP_SUMMARY"
+              echo "- The last reported COMPLETE state may belong to an earlier run because the current version was published with --no-run." >> "$GITHUB_STEP_SUMMARY"
             fi
             if [ -s "$RECEIPT" ] && [ -s "$VIDEO" ]; then
               python - <<'PY'
