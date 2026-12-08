@@ -120,7 +120,7 @@ jobs:
               "except BaseException as _wan22_exc:\n"
               "    _wan22_mark('RUNTIME_HELPER_IMPORT_FAILED', error=repr(_wan22_exc), traceback=_wan22_traceback.format_exc())\n"
               "    raise\n"
-              "sys.modules['wan22_runtime'] = _wan22_runtime\n"
+              "_wan22_sys.modules['wan22_runtime'] = _wan22_runtime\n"
               "_wan22_mark('RUNTIME_HELPER_READY')\n"
           )
           bundled=bootstrap+pipeline
