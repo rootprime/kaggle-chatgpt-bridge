@@ -120,7 +120,7 @@ jobs:
               --video-dir output \
               --output output/artifact_status.json
             cat output/artifact_status.json
-            if ! python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1])).get("production_execution_verified") else 1)' output/artifact_status.json; then
+            if ! python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1])).get("execution_verified") else 1)' output/artifact_status.json; then
               echo "Kaggle reports COMPLETE, but this observer cannot verify a fresh successful execution from the actual pipeline receipt and MP4."
               exit 1
             fi
