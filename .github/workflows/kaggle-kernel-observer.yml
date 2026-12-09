@@ -112,41 +112,24 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$STATE" = "COMPLETE" ]; then
-            kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.log 2>&1
+            kaggle kernels output "$KERNEL_ID" -p output > diagnostics/output-retrieval.log 2>&1 || true
             cat diagnostics/output-retrieval.log
-            BOOTSTRAP="output/wan22_bootstrap_diagnostic.json"
-            RECEIPT="output/wan22_six_shot_receipt.json"
-            VIDEO="output/wan22_six_shot_final.mp4"
-            if [ -s "$BOOTSTRAP" ]; then
-              echo "Notebook bootstrap diagnostic retrieved:"
-              cat "$BOOTSTRAP"
-              {
-                echo ""
-                echo "### Notebook bootstrap diagnostic"
-                echo '```json'
-                cat "$BOOTSTRAP"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "No notebook-cell bootstrap marker was retrieved. IMPORTANT: this kernel was most recently published with --no-run, so COMPLETE/logs may describe an older executed version; this does not prove the current saved draft was executed."
-              echo "- Bootstrap marker: **missing / execution not verified**" >> "$GITHUB_STEP_SUMMARY"
-              echo "- The last reported COMPLETE state may belong to an earlier run because the current version was published with --no-run." >> "$GITHUB_STEP_SUMMARY"
-            fi
-            if [ -s "$RECEIPT" ] && [ -s "$VIDEO" ]; then
-              python - <<'PY'
-          import json, os
-          p="output/wan22_six_shot_receipt.json"
-          with open(p) as f: receipt=json.load(f)
-          print(json.dumps(receipt,indent=2))
-          size=os.path.getsize("output/wan22_six_shot_final.mp4")
-          print("MP4 bytes:",size)
-          if receipt.get("status") != "WAN22_SIX_SHOT_SUCCESS" or size < 100000:
-              raise SystemExit("Output files exist but do not pass six-shot receipt/size validation.")
-          PY
-            else
-              echo "Kaggle completed, but expected six-shot receipt and MP4 were not both retrieved."
+            python scripts/kaggle_observer_status.py \
+              --state "$STATE" \
+              --receipt output/wan22_six_shot_receipt.json \
+              --video-dir output \
+              --output output/artifact_status.json
+            cat output/artifact_status.json
+            if ! python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1])).get("production_execution_verified") else 1)' output/artifact_status.json; then
+              echo "Kaggle reports COMPLETE, but this observer cannot verify a fresh successful execution from the actual pipeline receipt and MP4."
               exit 1
             fi
+          else
+            python scripts/kaggle_observer_status.py \
+              --state "$STATE" \
+              --receipt output/wan22_six_shot_receipt.json \
+              --video-dir output \
+              --output output/artifact_status.json
           fi
           echo "Read-only observation finished."
 
@@ -157,9 +140,10 @@ jobs:
           name: kaggle-kernel-observer-${{ github.run_id }}
           path: |
             diagnostics/
-            output/wan22_bootstrap_diagnostic.json
-            output/wan22_six_shot_final.mp4
+            output/artifact_status.json
             output/wan22_six_shot_receipt.json
+            output/wan22_six_shot_final.mp4
+            output/wan22_2shot_continuity_test.mp4
           if-no-files-found: warn
           retention-days: 14
           compression-level: 0
