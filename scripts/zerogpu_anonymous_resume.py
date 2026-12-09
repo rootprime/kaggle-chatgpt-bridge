@@ -197,7 +197,7 @@ def generate_one_shot(shot: int, report: dict) -> None:
     duration_seconds = 3.0
     frames = int(round(duration_seconds * 24)) // 8 * 8 + 1
     # Mirror the live Lightricks Space's _duration formula and xlarge 2x quota multiplier.
-    requested_gpu_seconds = int(min(400, max(60, 30 + (768 * 512 * frames) / 1_500_000 + 8)))
+    requested_gpu_seconds = int(min(400, max(60, 30 + (896 * 512 * frames) / 1_500_000 + 8)))
     quota_reservation_seconds = requested_gpu_seconds * 2
     if quota_reservation_seconds > 120:
         raise RuntimeError(f"Anonymous quota preflight: request would reserve {quota_reservation_seconds}s; unauthenticated daily allowance is 120s")
@@ -212,7 +212,7 @@ def generate_one_shot(shot: int, report: dict) -> None:
     job = client.submit(
         prompt,
         handle_file(str(input_frame)),
-        768,
+        896,
         512,
         duration_seconds,
         seed,
