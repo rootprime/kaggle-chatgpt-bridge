@@ -6,7 +6,7 @@ on:
       - '.github/workflows/zerogpu-anonymous-six-shot.yml'
       - 'scripts/zerogpu_anonymous_resume.py'
   schedule:
-    - cron: '30 22 * * *' # Daily at 04:00 IST; the script enforces the 24-hour anonymous quota window.
+    - cron: '30 23 * * *' # Daily at 04:00 IST; the script enforces the 24-hour anonymous quota window.
   workflow_dispatch:
 
 permissions:
