@@ -1,0 +1,50 @@
+name: Validate Kaggle observer evidence
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/kaggle-kernel-observer.yml"
+      - ".github/workflows/validate-kaggle-observer.yml"
+      - "scripts/kaggle_observer_status.py"
+      - "tests/test_kaggle_observer_status.py"
+  push:
+    paths:
+      - ".github/workflows/kaggle-kernel-observer.yml"
+      - ".github/workflows/validate-kaggle-observer.yml"
+      - "scripts/kaggle_observer_status.py"
+      - "tests/test_kaggle_observer_status.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile classifier and run focused tests
+        run: |
+          python -m py_compile scripts/kaggle_observer_status.py
+          PYTHONPATH=scripts python -m unittest discover -s tests -p "test_kaggle_observer_status.py" -v
+      - name: Validate observer YAML and evidence paths
+        run: |
+          python -m pip install --quiet pyyaml
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          p=Path(".github/workflows/kaggle-kernel-observer.yml")
+          source=p.read_text(encoding="utf-8")
+          parsed=yaml.safe_load(source)
+          assert isinstance(parsed,dict) and "observe" in parsed.get("jobs",{})
+          assert "scripts/kaggle_observer_status.py" in source
+          assert "output/artifact_status.json" in source
+          assert "output/wan22_six_shot_receipt.json" in source
+          assert "output/wan22_six_shot_final.mp4" in source
+          assert "output/wan22_2shot_continuity_test.mp4" in source
+          assert "wan22_bootstrap_diagnostic.json" not in source
+          print("PASS: observer YAML parses and artifact paths match actual pipeline outputs.")
+          PY
