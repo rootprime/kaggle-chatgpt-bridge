@@ -60,8 +60,8 @@ receipt = {
     "frames_per_shot": FRAMES,
     "steps": STEPS,
     "shot_count": SHOT_LIMIT,
-    "identity_reference": "Founder Base Character image, reused for all six shots",
-    "continuity": "previous shot exact final frame -> next shot start_image; founder image -> ref_pad_image",
+    "identity_reference": "Founder Base Character initializes shot 1; exact previous final frame anchors shots 2-6",
+    "continuity": "founder reference -> shot 1 start_image; previous shot exact final frame -> next shot start_image",
     "watchdog_policy": "notification-only; never cancels or terminates generation",
     "shots": [],
 }
@@ -152,7 +152,7 @@ def valid_mp4(path: Path):
     except Exception:
         return False
 
-def make_workflow(founder_name, start_name, prompt, seed, prefix):
+def make_workflow(start_name, prompt, seed, prefix):
     negative = (
         "face morphing, different person, changed hairstyle, changed clothing, extra people, "
         "duplicate face, extra fingers, malformed hands, deformed anatomy, jitter, flicker, "
@@ -165,20 +165,18 @@ def make_workflow(founder_name, start_name, prompt, seed, prefix):
         "4": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8}},
         "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
         "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": negative}},
-        "7": {"class_type": "LoadImage", "inputs": {"image": founder_name}},
-        "13": {"class_type": "LoadImage", "inputs": {"image": start_name}},
+        "7": {"class_type": "LoadImage", "inputs": {"image": start_name}},
         "8": {
-            "class_type": "WanImageToVideo",
+            "class_type": "Wan22ImageToVideoLatent",
             "inputs": {
-                "positive": ["5", 0], "negative": ["6", 0], "vae": ["3", 0],
-                "start_image": ["13", 0], "ref_pad_image": ["7", 0],
+                "vae": ["3", 0], "start_image": ["7", 0],
                 "width": WIDTH, "height": HEIGHT, "length": FRAMES, "batch_size": 1,
             },
         },
         "9": {
             "class_type": "KSampler",
             "inputs": {
-                "model": ["4", 0], "positive": ["8", 0], "negative": ["8", 1], "latent_image": ["8", 2],
+                "model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0], "latent_image": ["8", 0],
                 "seed": seed, "control_after_generate": "fixed", "steps": STEPS, "cfg": 4.5,
                 "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1,
             },
@@ -429,15 +427,14 @@ try:
         init_budget.finish("initialization_timeout")
         raise RuntimeError("ComfyUI initialization exceeded its independent timeout.")
 
-    node_info_response = requests.get(base_url + "/object_info/WanImageToVideo", timeout=30)
+    node_info_response = requests.get(base_url + "/object_info/Wan22ImageToVideoLatent", timeout=30)
     node_info_response.raise_for_status()
-    node_info = node_info_response.json().get("WanImageToVideo", {})
+    node_info = node_info_response.json().get("Wan22ImageToVideoLatent", {})
     node_inputs = node_info.get("input", {})
     supported_inputs = set(node_inputs.get("required", {})) | set(node_inputs.get("optional", {}))
-    if "ref_pad_image" not in supported_inputs:
-        raise RuntimeError("Installed ComfyUI WanImageToVideo node does not expose ref_pad_image; refusing to run without dual-reference continuity.")
+    if "start_image" not in supported_inputs:
+        raise RuntimeError("Installed ComfyUI Wan22ImageToVideoLatent node does not expose start_image; refusing an incompatible Wan 2.2 TI2V graph.")
 
-    founder_name = upload_image(base_url, founder_path, "founder_identity_reference.jpg")
     receipt["shots"] = receipt.get("shots", [])
     completed = {item.get("shot"): item for item in receipt["shots"] if item.get("status") == "SUCCESS"}
     shot_paths = []
@@ -491,9 +488,10 @@ try:
 
         prompt = (
             "Create one continuous cinematic anime-realism image-to-video shot for a premium 2027 AI-agent explainer. "
-            "The adult male founder must remain exactly the same person as the persistent identity reference: same face, "
-            "facial proportions, tousled dark hair, light stubble, age appearance, tailored dark navy three-piece suit, "
-            "white shirt and black tie. Keep the same dark futuristic technology laboratory, workstation geometry, "
+            "Use the supplied start frame as the primary visual identity and scene anchor. The adult male founder must "
+            "remain the same person shown in the initial founder reference: same face, facial proportions, tousled dark "
+            "hair, light stubble, age appearance, tailored dark navy three-piece suit, white shirt and black tie. "
+            "Keep the same dark futuristic technology laboratory, workstation geometry, "
             "blue holographic lighting, props and spatial layout. No scene reset. "
             + shot["action"] + " Camera direction: " + shot["camera"] + ". "
             "Natural eye tracking, subtle breathing, physically coherent hand and shoulder movement, stable anatomy, "
@@ -501,7 +499,7 @@ try:
             "Do not depict guaranteed income or instant wealth."
         )
         start_name = upload_image(base_url, previous_final, f"shot_{number:02d}_start.png")
-        workflow = make_workflow(founder_name, start_name, prompt, 20261202 + number, f"wan22_shot_{number:02d}")
+        workflow = make_workflow(start_name, prompt, 20261202 + number, f"wan22_shot_{number:02d}")
         submitted = requests.post(base_url + "/prompt", json={"prompt": workflow}, timeout=120)
         if not submitted.ok:
             raise RuntimeError(f"ComfyUI rejected shot {number}: {submitted.status_code} {submitted.text[:8000]}")
@@ -563,7 +561,7 @@ try:
         "output": final.name,
         "output_bytes": final.stat().st_size,
         "final_mp4_qc": final_qc,
-        "note": f"{SHOT_LIMIT} sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
+        "note": f"{SHOT_LIMIT} sequential shots using the official Wan 2.2 TI2V 5B latent path; founder reference initializes shot 1, each prior final frame initializes the next shot; boundary duplicate frames trimmed during stitching.",
     })
     finish_notice = notify("WAN22_PIPELINE_FINISHED", {
         "status": receipt["status"], "output": final.name, "output_bytes": final.stat().st_size,
