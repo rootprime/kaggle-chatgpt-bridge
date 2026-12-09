@@ -11,8 +11,8 @@ IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
 WIDTH, HEIGHT, FPS = 480, 832, 8
 FRAMES, STEPS = 33, 8
 SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))
-if SHOT_LIMIT not in (2, 6):
-    raise RuntimeError("WAN22_SHOT_LIMIT must be 2 for continuity validation or 6 for production.")
+if SHOT_LIMIT != 6:
+    raise RuntimeError("This production pipeline is fixed to six shots; diagnostic two-shot runs are disabled.")
 GENERATION_ALERT_SECONDS = int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600"))
 STALL_ALERT_SECONDS = int(os.environ.get("WAN22_STALL_ALERT_SECONDS", "600"))
 INIT_TIMEOUT_SECONDS = int(os.environ.get("WAN22_INIT_TIMEOUT_SECONDS", "600"))
@@ -288,7 +288,7 @@ def stitch_shots(shot_paths, shot_limit):
             path = trimmed
         prepared.append(path)
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in prepared))
-    final = OUT / ("wan22_six_shot_final.mp4" if shot_limit == 6 else "wan22_2shot_continuity_test.mp4")
+    final = OUT / "wan22_six_shot_final.mp4"
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-vf", "fps=24,scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p",
@@ -558,7 +558,7 @@ try:
     final_duration_range = (22.0, 26.5) if SHOT_LIMIT == 6 else (7.0, 9.5)
     final_qc = inspect_mp4(final, 24, final_duration_range)
     receipt.update({
-        "status": "WAN22_SIX_SHOT_SUCCESS" if SHOT_LIMIT == 6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS",
+        "status": "WAN22_SIX_SHOT_SUCCESS",
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "output": final.name,
         "output_bytes": final.stat().st_size,
