@@ -141,23 +141,39 @@ jobs:
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME}/${KERNEL_SLUG}"
           completed=false
+          saw_fresh_active_state=false
+          submitted_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "KAGGLE_SUBMISSION_UTC=$submitted_utc"
           for i in $(seq 1 690); do
-            echo "Kaggle status check $i/690 (polling every 30 seconds; six-shot run may take several hours)"
+            echo "Kaggle status check $i/690 (polling every 30 seconds)"
             status="$(kaggle kernels status "$KERNEL_ID" 2>&1)" || true
             echo "$status"
-            if echo "$status" | grep -Eqi 'COMPLETE'; then completed=true; break; fi
+            # The kernel slug is reused across versions. Kaggle can briefly report
+            # COMPLETE for the previous version after a new push. Never accept that
+            # stale state as evidence that this submission ran.
+            if echo "$status" | grep -Eqi 'QUEUED|RUNNING|COMPILING'; then
+              saw_fresh_active_state=true
+              echo "KAGGLE_FRESH_EXECUTION_OBSERVED=true"
+            fi
             if echo "$status" | grep -Eqi 'ERROR|CANCEL'; then
-              echo "Kaggle kernel entered a terminal error/cancel state; collecting any saved output files before failing."
+              echo "Kaggle kernel entered a terminal error/cancel state; collecting outputs and logs."
               kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
               kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
               find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
               cat output/kaggle-kernel.log
               exit 1
             fi
+            if echo "$status" | grep -Eqi 'COMPLETE'; then
+              if [ "$saw_fresh_active_state" = "true" ]; then
+                completed=true
+                break
+              fi
+              echo "Ignoring COMPLETE: no QUEUED/RUNNING/COMPILING state observed for this submission."
+            fi
             sleep 30
           done
           if [ "$completed" != "true" ]; then
-            echo "Kaggle kernel did not complete within the 5 hour 45 minute orchestration window; collecting any saved outputs and logs."
+            echo "No fresh execution transition to COMPLETE was observed within 5h45m; collecting logs without treating stale COMPLETE as success."
             kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
             find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
