@@ -55,6 +55,16 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('KAGGLE_USERNAME', helper)
         self.assertIn('KAGGLE_KEY', helper)
 
+    def test_colab_uses_content_directory_and_colab_secrets_for_private_cache(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        helper = (ROOT / "scripts/wan22_runtime.py").read_text()
+        self.assertIn('Path("/kaggle/input").exists()', source)
+        self.assertIn('"/content/wan22_working"', source)
+        self.assertIn('from google.colab import userdata', helper)
+        self.assertIn('userdata.get("KAGGLE_USERNAME")', helper)
+        self.assertIn('userdata.get("KAGGLE_KEY")', helper)
+        self.assertIn('_configure_kaggle_cli()', helper)
+
     def test_watchdog_is_notification_only(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()

@@ -81,6 +81,12 @@ def _find_dataset_root() -> Path:
             check=True, timeout=300,
         )
         import kagglehub
+    # Configure a Kaggle API file when environment/Kaggle/Colab secrets exist.
+    # Public datasets still work anonymously if no credentials are available.
+    try:
+        _configure_kaggle_cli()
+    except Exception:
+        pass
     try:
         downloaded = Path(kagglehub.dataset_download("hrootwe/wan22-model-cache"))
     except Exception as exc:
@@ -142,7 +148,7 @@ CHECKPOINT_DATASET_ID = "hrootwe/wan22-six-shot-checkpoints"
 
 
 def _configure_kaggle_cli() -> None:
-    """Configure Kaggle CLI from Kaggle Secrets; never print credentials."""
+    """Configure Kaggle CLI from environment, Kaggle Secrets, or Colab Secrets."""
     username = os.environ.get("KAGGLE_USERNAME", "").strip()
     key = os.environ.get("KAGGLE_KEY", "").strip()
     if not username or not key:
@@ -151,13 +157,20 @@ def _configure_kaggle_cli() -> None:
             client = UserSecretsClient()
             username = client.get_secret("KAGGLE_USERNAME").strip()
             key = client.get_secret("KAGGLE_KEY").strip()
-        except Exception as exc:
-            raise RuntimeError(
-                "Durable shot checkpoints require KAGGLE_USERNAME and KAGGLE_KEY "
-                "as environment variables or Kaggle Secrets."
-            ) from exc
+        except Exception:
+            pass
     if not username or not key:
-        raise RuntimeError("Kaggle Secrets KAGGLE_USERNAME and KAGGLE_KEY must both be configured.")
+        try:
+            from google.colab import userdata
+            username = str(userdata.get("KAGGLE_USERNAME") or "").strip()
+            key = str(userdata.get("KAGGLE_KEY") or "").strip()
+        except Exception:
+            pass
+    if not username or not key:
+        raise RuntimeError(
+            "KAGGLE_USERNAME and KAGGLE_KEY must be configured as environment variables, "
+            "Kaggle Secrets, or Colab Secrets."
+        )
     config_dir = Path.home() / ".kaggle"
     config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / "kaggle.json"
