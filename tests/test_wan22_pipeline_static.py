@@ -43,6 +43,18 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('"final_mp4_qc": final_qc', source)
         self.assertIn('inspect_mp4(video_path, FPS, (3.5, 4.6))', source)
 
+    def test_colab_and_kaggle_runtime_paths_preserve_cuda_torch(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        helper = (ROOT / "scripts/wan22_runtime.py").read_text()
+        self.assertIn('"/content/wan22_working"', source)
+        self.assertIn('WAN22_COMFYUI_DIR', source)
+        self.assertIn('comfyui-requirements-preserve-torch.txt', source)
+        self.assertIn('if package in {"torch", "torchvision"}:', source)
+        self.assertIn('kagglehub.dataset_download("hrootwe/wan22-model-cache")', helper)
+        self.assertIn('WAN22_MODEL_CACHE_DIR', helper)
+        self.assertIn('KAGGLE_USERNAME', helper)
+        self.assertIn('KAGGLE_KEY', helper)
+
     def test_watchdog_is_notification_only(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()
