@@ -14,7 +14,7 @@ The workflow `.github/workflows/zerogpu-anonymous-six-shot.yml` resumes the pres
 
 - One inference request is submitted per run; completed shots and final frames are checkpointed in a 90-day Actions artifact.
 - A daily schedule resumes the next missing shot. A 24-hour guard prevents duplicate submissions inside the anonymous quota window.
-- The live Space uses an `xlarge` allocation. The 3-second, 512×768 portrait request is preflighted against its published reservation formula before submission.
+- The live Space uses an `xlarge` allocation. The 3-second, 512×896 portrait request is preflighted against its published reservation formula before submission.
 - Quota/queue rejection is recorded as `WAITING_FOR_QUOTA`; it is never treated as a completed video.
 - The final output is `zerogpu_anonymous_six_shot_final.mp4` at 480×854 and 24 fps, with a JSON receipt.
 
