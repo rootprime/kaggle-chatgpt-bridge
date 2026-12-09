@@ -98,17 +98,57 @@ def find_video_meta(history):
                 return item
     raise RuntimeError("ComfyUI completed without a recognised video output.")
 
-def valid_mp4(path: Path):
+def inspect_mp4(path: Path, expected_fps: int, duration_range: tuple[float, float]) -> dict:
+    """Probe and fully decode an MP4; reject corrupt, wrong-size or wrong-rate outputs."""
     if not path.is_file() or path.stat().st_size < 100_000:
-        return False
+        raise RuntimeError(f"MP4 missing or smaller than 100000 bytes: {path}")
+    probe_text = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+            "-of", "json", str(path),
+        ],
+        text=True, timeout=60,
+    )
+    probe = json.loads(probe_text)
+    videos = [x for x in probe.get("streams", []) if x.get("codec_type") == "video"]
+    if not videos:
+        raise RuntimeError(f"MP4 contains no video stream: {path}")
+    video = videos[0]
+    duration = float(probe.get("format", {}).get("duration", 0))
+    checks = {
+        "h264": video.get("codec_name") == "h264",
+        "portrait_480x832": video.get("width") == WIDTH and video.get("height") == HEIGHT,
+        "expected_frame_rate": video.get("r_frame_rate") == f"{expected_fps}/1",
+        "duration_in_range": duration_range[0] <= duration <= duration_range[1],
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        raise RuntimeError(f"MP4 QC failed for {path.name}: {failed}; probe={probe}")
+    decode = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=600,
+    )
+    if decode.returncode != 0:
+        raise RuntimeError(f"Full MP4 decode failed for {path.name}: {decode.stderr[-4000:]}")
+    return {
+        "valid": True,
+        "path": path.name,
+        "bytes": path.stat().st_size,
+        "codec": video.get("codec_name"),
+        "width": video.get("width"),
+        "height": video.get("height"),
+        "frame_rate": video.get("r_frame_rate"),
+        "duration_seconds": duration,
+        "full_decode": True,
+        "checks": checks,
+    }
+
+
+def valid_mp4(path: Path):
     try:
-        result = subprocess.check_output(
-            ["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "json", str(path)],
-            text=True,
-            timeout=30,
-        )
-        streams = json.loads(result).get("streams", [])
-        return any(x.get("width") == WIDTH and x.get("height") == HEIGHT for x in streams)
+        inspect_mp4(path, FPS, (3.5, 4.6))
+        return True
     except Exception:
         return False
 
@@ -475,7 +515,7 @@ try:
             "final_frame_sha256": hashlib.sha256(final_frame.read_bytes()).hexdigest(),
             "identity_reference": founder_path.name, "identity_reference_sha256": hashlib.sha256(founder_path.read_bytes()).hexdigest(),
             "prompt": prompt, "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
-            "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "final_frame_extracted": True},
+            "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "fps": FPS, "duration_seconds": inspect_mp4(video_path, FPS, (3.5, 4.6))["duration_seconds"], "full_decode": True, "final_frame_extracted": True},
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
         receipt["shots"] = [x for x in receipt["shots"] if x.get("shot") != number] + [record]
@@ -492,16 +532,14 @@ try:
         print("SHOT_CHECKPOINT_SAVED=" + json.dumps(record), flush=True)
 
     final = stitch_shots(shot_paths, SHOT_LIMIT)
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries",
-        "format=duration,size:stream=codec_name,width,height,r_frame_rate", "-of", "json", str(final)
-    ], text=True, timeout=60)
+    final_duration_range = (22.0, 26.5) if SHOT_LIMIT == 6 else (7.0, 9.5)
+    final_qc = inspect_mp4(final, 24, final_duration_range)
     receipt.update({
         "status": "WAN22_SIX_SHOT_SUCCESS" if SHOT_LIMIT == 6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS",
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "output": final.name,
         "output_bytes": final.stat().st_size,
-        "ffprobe": json.loads(probe),
+        "final_mp4_qc": final_qc,
         "note": f"{SHOT_LIMIT} sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
     })
     finish_notice = notify("WAN22_PIPELINE_FINISHED", {
