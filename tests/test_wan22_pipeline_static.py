@@ -21,7 +21,6 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('previous_final = final_frame', source)
         self.assertIn('ref_pad_image', source)
         self.assertIn('WAN22_SIX_SHOT_SUCCESS', source)
-        self.assertIn('WAN22_TWO_SHOT_CONTINUITY_SUCCESS', source)
         self.assertIn('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))', source)
         self.assertIn('for shot in SHOTS[:SHOT_LIMIT]', source)
         self.assertIn('"-vf", "reverse", "-frames:v", "1"', source)
@@ -32,6 +31,29 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertNotIn('download(base+"diffusion_models/', source)
         self.assertNotIn('download(base+"vae/', source)
         self.assertNotIn('download(base+"text_encoders/', source)
+
+    def test_shot_and_final_mp4_require_full_decode_and_codec_qc(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        self.assertIn('def inspect_mp4(path: Path, expected_fps: int, duration_range:', source)
+        self.assertIn('"codec_name"', source)
+        self.assertIn('"r_frame_rate"', source)
+        self.assertIn('"full_decode": True', source)
+        self.assertIn('"ffmpeg", "-v", "error", "-i", str(path)', source)
+        self.assertIn('final_qc = inspect_mp4(final, 24, final_duration_range)', source)
+        self.assertIn('"final_mp4_qc": final_qc', source)
+        self.assertIn('inspect_mp4(video_path, FPS, (3.5, 4.6))', source)
+
+    def test_colab_and_kaggle_runtime_paths_preserve_cuda_torch(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        helper = (ROOT / "scripts/wan22_runtime.py").read_text()
+        self.assertIn('"/content/wan22_working"', source)
+        self.assertIn('WAN22_COMFYUI_DIR', source)
+        self.assertIn('comfyui-requirements-preserve-torch.txt', source)
+        self.assertIn('if package in {"torch", "torchvision"}:', source)
+        self.assertIn('kagglehub.dataset_download("hrootwe/wan22-model-cache")', helper)
+        self.assertIn('WAN22_MODEL_CACHE_DIR', helper)
+        self.assertIn('KAGGLE_USERNAME', helper)
+        self.assertIn('KAGGLE_KEY', helper)
 
     def test_watchdog_is_notification_only(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
@@ -44,10 +66,9 @@ class Wan22PipelineStaticTests(unittest.TestCase):
 
     def test_six_shot_manual_default_and_explicit_dispatch_are_wired(self):
         workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
-        self.assertIn('shot_count:', workflow)
-        self.assertIn('default: "6"', workflow)
-        self.assertIn('- "2"', workflow)
-        self.assertIn('- "6"', workflow)
+        self.assertIn("WAN22_SHOT_LIMIT: '6'", workflow)
+        self.assertNotIn("shot_count:", workflow)
+        self.assertNotIn("wan22_2shot_continuity_test.mp4", workflow)
         self.assertIn('requested_ids.issubset(successful)', workflow)
         self.assertIn('WAN22_SHOT_LIMIT', workflow)
         self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow)
@@ -88,7 +109,8 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()
         self.assertIn('manifest.json', helper)
         self.assertIn('sha256', helper)
-        self.assertIn('No network download was attempted', helper)
+        self.assertIn('kagglehub.dataset_download', helper)
+        self.assertIn('No alternate or unverified weights will be used', helper)
         cache_workflow = (ROOT / ".github/workflows/kaggle-wan22-cache-bootstrap.yml").read_text()
         self.assertIn('"name": "apache-2.0"', cache_workflow)
         self.assertNotIn('"name": "Apache 2.0"', cache_workflow)

@@ -39,24 +39,66 @@ def sha256_file(path: Path, chunk_size: int = 8 * 1024 * 1024) -> str:
     return digest.hexdigest()
 
 
+def _root_has_weights(candidate: Path) -> bool:
+    return candidate.is_dir() and all((candidate / name).is_file() for name in WEIGHT_FILES)
+
+
 def _find_dataset_root() -> Path:
-    input_root = Path("/kaggle/input")
-    if not input_root.exists():
-        raise RuntimeError("Kaggle Dataset input root /kaggle/input is missing.")
+    """Find the cached weights on Kaggle, Colab/Drive, or via KaggleHub."""
+    roots = []
+    configured = os.environ.get("WAN22_MODEL_CACHE_DIR", "").strip()
+    if configured:
+        roots.append(Path(configured).expanduser())
+    roots.extend([
+        Path("/kaggle/input"),
+        Path("/content/wan22-model-cache"),
+        Path("/content/drive/MyDrive/wan22-model-cache"),
+    ])
     matches = []
-    for candidate in input_root.iterdir():
-        if not candidate.is_dir():
+    for root in roots:
+        if _root_has_weights(root):
+            matches.append(root)
             continue
-        if all((candidate / rel).is_file() for rel in WEIGHT_FILES):
-            matches.append(candidate)
-    if len(matches) != 1:
-        found = [str(p) for p in matches]
-        raise RuntimeError(
-            "Expected exactly one attached Wan model Dataset containing all three "
-            f"required files; found {len(matches)} candidates: {found}. "
-            "No network download was attempted."
+        if root.is_dir():
+            # Kaggle mounts datasets one level below /kaggle/input; KaggleHub may
+            # return a versioned cache path. Search only for the distinctive
+            # diffusion checkpoint, then validate the complete three-file set.
+            for marker in root.rglob("wan2.2_ti2v_5B_fp16.safetensors"):
+                candidate = marker.parent
+                if _root_has_weights(candidate):
+                    matches.append(candidate)
+    unique = list(dict.fromkeys(p.resolve() for p in matches))
+    if len(unique) == 1:
+        return unique[0]
+    if len(unique) > 1:
+        raise RuntimeError(f"Multiple Wan model caches found; set WAN22_MODEL_CACHE_DIR to one: {[str(p) for p in unique]}")
+
+    try:
+        import kagglehub
+    except ImportError:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "kagglehub"],
+            check=True, timeout=300,
         )
-    return matches[0]
+        import kagglehub
+    try:
+        downloaded = Path(kagglehub.dataset_download("hrootwe/wan22-model-cache"))
+    except Exception as exc:
+        raise RuntimeError(
+            "Wan model cache was not found locally and KaggleHub could not download "
+            "hrootwe/wan22-model-cache. On Colab, provide Kaggle credentials for a "
+            "private Dataset or set WAN22_MODEL_CACHE_DIR to a folder containing all "
+            "three model files. No alternate or unverified weights will be used."
+        ) from exc
+    if _root_has_weights(downloaded):
+        return downloaded
+    for marker in downloaded.rglob("wan2.2_ti2v_5B_fp16.safetensors"):
+        candidate = marker.parent
+        if _root_has_weights(candidate):
+            return candidate
+    raise RuntimeError(
+        f"KaggleHub downloaded the Dataset but the three required model files were not found under {downloaded}."
+    )
 
 
 def mount_model_cache(model_base: Path) -> dict:
@@ -101,15 +143,19 @@ CHECKPOINT_DATASET_ID = "hrootwe/wan22-six-shot-checkpoints"
 
 def _configure_kaggle_cli() -> None:
     """Configure Kaggle CLI from Kaggle Secrets; never print credentials."""
-    try:
-        from kaggle_secrets import UserSecretsClient
-        client = UserSecretsClient()
-        username = client.get_secret("KAGGLE_USERNAME").strip()
-        key = client.get_secret("KAGGLE_KEY").strip()
-    except Exception as exc:
-        raise RuntimeError(
-            "Durable shot checkpoints require Kaggle Secrets KAGGLE_USERNAME and KAGGLE_KEY."
-        ) from exc
+    username = os.environ.get("KAGGLE_USERNAME", "").strip()
+    key = os.environ.get("KAGGLE_KEY", "").strip()
+    if not username or not key:
+        try:
+            from kaggle_secrets import UserSecretsClient
+            client = UserSecretsClient()
+            username = client.get_secret("KAGGLE_USERNAME").strip()
+            key = client.get_secret("KAGGLE_KEY").strip()
+        except Exception as exc:
+            raise RuntimeError(
+                "Durable shot checkpoints require KAGGLE_USERNAME and KAGGLE_KEY "
+                "as environment variables or Kaggle Secrets."
+            ) from exc
     if not username or not key:
         raise RuntimeError("Kaggle Secrets KAGGLE_USERNAME and KAGGLE_KEY must both be configured.")
     config_dir = Path.home() / ".kaggle"

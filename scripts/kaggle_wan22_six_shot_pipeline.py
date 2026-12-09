@@ -1,18 +1,18 @@
-import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback, hashlib
+import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback, hashlib, re
 from pathlib import Path
 from datetime import datetime, timezone
 
 from wan22_runtime import mount_model_cache, PhaseBudget, notify, restore_checkpoint_dataset, publish_checkpoint_dataset
 
-OUT = Path("/kaggle/working")
+OUT = Path(os.environ.get("WAN22_OUTPUT_DIR", "/kaggle/working" if Path("/kaggle/working").exists() else "/content/wan22_working")).expanduser()
 OUT.mkdir(parents=True, exist_ok=True)
 REPORT = OUT / "wan22_six_shot_receipt.json"
 IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
 WIDTH, HEIGHT, FPS = 480, 832, 8
 FRAMES, STEPS = 33, 8
 SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))
-if SHOT_LIMIT not in (2, 6):
-    raise RuntimeError("WAN22_SHOT_LIMIT must be 2 for continuity validation or 6 for production.")
+if SHOT_LIMIT != 6:
+    raise RuntimeError("This production pipeline is fixed to six shots; diagnostic two-shot runs are disabled.")
 GENERATION_ALERT_SECONDS = int(os.environ.get("WAN22_GENERATION_ALERT_SECONDS", "3600"))
 STALL_ALERT_SECONDS = int(os.environ.get("WAN22_STALL_ALERT_SECONDS", "600"))
 INIT_TIMEOUT_SECONDS = int(os.environ.get("WAN22_INIT_TIMEOUT_SECONDS", "600"))
@@ -98,17 +98,57 @@ def find_video_meta(history):
                 return item
     raise RuntimeError("ComfyUI completed without a recognised video output.")
 
-def valid_mp4(path: Path):
+def inspect_mp4(path: Path, expected_fps: int, duration_range: tuple[float, float]) -> dict:
+    """Probe and fully decode an MP4; reject corrupt, wrong-size or wrong-rate outputs."""
     if not path.is_file() or path.stat().st_size < 100_000:
-        return False
+        raise RuntimeError(f"MP4 missing or smaller than 100000 bytes: {path}")
+    probe_text = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+            "-of", "json", str(path),
+        ],
+        text=True, timeout=60,
+    )
+    probe = json.loads(probe_text)
+    videos = [x for x in probe.get("streams", []) if x.get("codec_type") == "video"]
+    if not videos:
+        raise RuntimeError(f"MP4 contains no video stream: {path}")
+    video = videos[0]
+    duration = float(probe.get("format", {}).get("duration", 0))
+    checks = {
+        "h264": video.get("codec_name") == "h264",
+        "portrait_480x832": video.get("width") == WIDTH and video.get("height") == HEIGHT,
+        "expected_frame_rate": video.get("r_frame_rate") == f"{expected_fps}/1",
+        "duration_in_range": duration_range[0] <= duration <= duration_range[1],
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    if failed:
+        raise RuntimeError(f"MP4 QC failed for {path.name}: {failed}; probe={probe}")
+    decode = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=600,
+    )
+    if decode.returncode != 0:
+        raise RuntimeError(f"Full MP4 decode failed for {path.name}: {decode.stderr[-4000:]}")
+    return {
+        "valid": True,
+        "path": path.name,
+        "bytes": path.stat().st_size,
+        "codec": video.get("codec_name"),
+        "width": video.get("width"),
+        "height": video.get("height"),
+        "frame_rate": video.get("r_frame_rate"),
+        "duration_seconds": duration,
+        "full_decode": True,
+        "checks": checks,
+    }
+
+
+def valid_mp4(path: Path):
     try:
-        result = subprocess.check_output(
-            ["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "json", str(path)],
-            text=True,
-            timeout=30,
-        )
-        streams = json.loads(result).get("streams", [])
-        return any(x.get("width") == WIDTH and x.get("height") == HEIGHT for x in streams)
+        inspect_mp4(path, FPS, (3.5, 4.6))
+        return True
     except Exception:
         return False
 
@@ -248,7 +288,7 @@ def stitch_shots(shot_paths, shot_limit):
             path = trimmed
         prepared.append(path)
     concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in prepared))
-    final = OUT / ("wan22_six_shot_final.mp4" if shot_limit == 6 else "wan22_2shot_continuity_test.mp4")
+    final = OUT / "wan22_six_shot_final.mp4"
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-vf", "fps=24,scale=480:832:force_original_aspect_ratio=increase,crop=480:832,setsar=1,format=yuv420p",
@@ -315,12 +355,35 @@ try:
     phase("INSTALLING_SYSTEM_DEPENDENCIES")
     run(["apt-get", "update", "-y"], stdout=subprocess.DEVNULL)
     run(["apt-get", "install", "-y", "ffmpeg"], stdout=subprocess.DEVNULL)
-    comfy = Path("/kaggle/working/ComfyUI")
+    comfy = Path(os.environ.get("WAN22_COMFYUI_DIR", str(OUT / "ComfyUI"))).expanduser()
     if not comfy.exists():
+        comfy.parent.mkdir(parents=True, exist_ok=True)
         run(["git", "clone", "--depth", "1", "https://github.com/Comfy-Org/ComfyUI.git", str(comfy)])
-    run([sys.executable, "-m", "pip", "install", "-r", str(comfy / "requirements.txt")])
 
-    model_base = Path("/tmp/ComfyUI_Storage/models")
+    # Preserve the preinstalled CUDA-enabled torch/torchvision stack. Installing
+    # ComfyUI's unpinned torch requirements can silently replace it with an
+    # incompatible wheel and make the GPU disappear in Kaggle or Colab.
+    requirements = []
+    for raw_line in (comfy / "requirements.txt").read_text().splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        package = re.split(r"[<=>!~\\[]", line, maxsplit=1)[0].strip().lower()
+        if package in {"torch", "torchvision"}:
+            continue
+        requirements.append(line)
+    filtered_requirements = OUT / "comfyui-requirements-preserve-torch.txt"
+    filtered_requirements.write_text("\n".join(requirements) + "\n")
+    run([sys.executable, "-m", "pip", "install", "-r", str(filtered_requirements)])
+    runtime_torch = subprocess.check_output(
+        [sys.executable, "-c", "import json,torch; print(json.dumps({'version':torch.__version__,'cuda':torch.cuda.is_available()}))"],
+        text=True, timeout=60,
+    )
+    torch_status = json.loads(runtime_torch.strip().splitlines()[-1])
+    if not torch_status.get("cuda"):
+        raise RuntimeError("ComfyUI dependency setup left the Python environment without CUDA-enabled PyTorch: " + runtime_torch)
+
+    model_base = Path(os.environ.get("WAN22_COMFYUI_MODEL_DIR", "/tmp/ComfyUI_Storage/models")).expanduser()
     model_base.mkdir(parents=True, exist_ok=True)
     model_link = comfy / "models"
     if model_link.is_symlink():
@@ -475,7 +538,7 @@ try:
             "final_frame_sha256": hashlib.sha256(final_frame.read_bytes()).hexdigest(),
             "identity_reference": founder_path.name, "identity_reference_sha256": hashlib.sha256(founder_path.read_bytes()).hexdigest(),
             "prompt": prompt, "frames": FRAMES, "steps": STEPS, "seed": 20261202 + number,
-            "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "final_frame_extracted": True},
+            "qc": {"mp4_valid": True, "resolution": f"{WIDTH}x{HEIGHT}", "fps": FPS, "duration_seconds": inspect_mp4(video_path, FPS, (3.5, 4.6))["duration_seconds"], "full_decode": True, "final_frame_extracted": True},
             "completed_utc": datetime.now(timezone.utc).isoformat(),
         }
         receipt["shots"] = [x for x in receipt["shots"] if x.get("shot") != number] + [record]
@@ -492,16 +555,14 @@ try:
         print("SHOT_CHECKPOINT_SAVED=" + json.dumps(record), flush=True)
 
     final = stitch_shots(shot_paths, SHOT_LIMIT)
-    probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-show_entries",
-        "format=duration,size:stream=codec_name,width,height,r_frame_rate", "-of", "json", str(final)
-    ], text=True, timeout=60)
+    final_duration_range = (22.0, 26.5) if SHOT_LIMIT == 6 else (7.0, 9.5)
+    final_qc = inspect_mp4(final, 24, final_duration_range)
     receipt.update({
-        "status": "WAN22_SIX_SHOT_SUCCESS" if SHOT_LIMIT == 6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS",
+        "status": "WAN22_SIX_SHOT_SUCCESS",
         "finished_utc": datetime.now(timezone.utc).isoformat(),
         "output": final.name,
         "output_bytes": final.stat().st_size,
-        "ffprobe": json.loads(probe),
+        "final_mp4_qc": final_qc,
         "note": f"{SHOT_LIMIT} sequential shots; previous final frame is the next start_image; founder identity image is ref_pad_image; boundary duplicate frames trimmed during stitching.",
     })
     finish_notice = notify("WAN22_PIPELINE_FINISHED", {

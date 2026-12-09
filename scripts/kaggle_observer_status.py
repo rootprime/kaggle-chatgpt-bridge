@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 
-def inspect_mp4(path: Path, shot_count: int) -> tuple[dict | None, str | None]:
+def inspect_mp4(path: Path) -> tuple[dict | None, str | None]:
     """Fail closed unless ffprobe can decode and identify the expected portrait H.264 MP4."""
     try:
         result = subprocess.run(
@@ -26,7 +26,7 @@ def inspect_mp4(path: Path, shot_count: int) -> tuple[dict | None, str | None]:
             return None, "ffprobe found no video stream"
         video = video_streams[0]
         duration = float(probe.get("format", {}).get("duration", 0))
-        expected_duration = (22.0, 26.5) if shot_count == 6 else (7.0, 9.5)
+        expected_duration = (22.0, 26.5)
         checks = {
             "codec_h264": video.get("codec_name") == "h264",
             "portrait_480x832": video.get("width") == 480 and video.get("height") == 832,
@@ -60,16 +60,10 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
         receipt_error = f"pipeline receipt unreadable: {exc}"
 
     shot_count = receipt.get("shot_count") if isinstance(receipt, dict) else None
-    if shot_count not in (2, 6):
+    if shot_count != 6:
         shot_count = None
-    expected_status = {
-        2: "WAN22_TWO_SHOT_CONTINUITY_SUCCESS",
-        6: "WAN22_SIX_SHOT_SUCCESS",
-    }.get(shot_count)
-    expected_video = {
-        2: "wan22_2shot_continuity_test.mp4",
-        6: "wan22_six_shot_final.mp4",
-    }.get(shot_count)
+    expected_status = "WAN22_SIX_SHOT_SUCCESS" if shot_count == 6 else None
+    expected_video = "wan22_six_shot_final.mp4" if shot_count == 6 else None
     video_path = video_dir / expected_video if expected_video else None
     video_bytes = video_path.stat().st_size if video_path and video_path.is_file() else 0
     successful_shots = sorted({
@@ -95,7 +89,7 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
 
     probe_details = None
     if video_path and video_bytes >= 100_000 and shot_count:
-        probe_details, probe_error = inspect_mp4(video_path, shot_count)
+        probe_details, probe_error = inspect_mp4(video_path)
         if probe_error:
             reasons.append(probe_error)
     if receipt and video_bytes and receipt.get("output_bytes") is not None:
@@ -119,7 +113,7 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
         "schema": "kaggle-observer-artifact-status-v2",
         "scheduler_state": state,
         "execution_verified": verified,
-        "production_execution_verified": verified and shot_count == 6,
+        "production_execution_verified": verified,
         "shot_count": shot_count,
         "receipt_path": str(receipt_path),
         "receipt_status": receipt.get("status") if receipt else None,
