@@ -58,7 +58,8 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
     return {
         "schema": "kaggle-observer-artifact-status-v1",
         "scheduler_state": state,
-        "production_execution_verified": verified,
+        "execution_verified": verified,
+        "production_execution_verified": verified and shot_count == 6,
         "shot_count": shot_count,
         "receipt_path": str(receipt_path),
         "receipt_status": receipt.get("status") if receipt else None,
