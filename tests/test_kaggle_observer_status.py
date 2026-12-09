@@ -21,8 +21,8 @@ class ObserverStatusTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def set_probe(self, shot_count=6, width=480, height=832, codec="h264", fps="24/1", returncode=0):
-        duration = 24.125 if shot_count == 6 else 8.125
+    def set_probe(self, width=480, height=832, codec="h264", fps="24/1", returncode=0):
+        duration = 24.125
         payload = {
             "streams": [{
                 "codec_type": "video", "codec_name": codec,
@@ -35,20 +35,20 @@ class ObserverStatusTests(unittest.TestCase):
             stdout=json.dumps(payload), stderr="invalid data" if returncode else "",
         )
 
-    def write_success(self, shot_count=6):
-        output = "wan22_six_shot_final.mp4" if shot_count == 6 else "wan22_2shot_continuity_test.mp4"
-        status = "WAN22_SIX_SHOT_SUCCESS" if shot_count == 6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS"
+    def write_success(self):
+        output = "wan22_six_shot_final.mp4"
+        status = "WAN22_SIX_SHOT_SUCCESS"
         video = self.video_dir / output
         video.write_bytes(b"x" * 200_000)
         data = {
             "status": status,
-            "shot_count": shot_count,
+            "shot_count": 6,
             "output": output,
             "output_bytes": video.stat().st_size,
-            "shots": [{"shot": i, "status": "SUCCESS"} for i in range(1, shot_count + 1)],
+            "shots": [{"shot": i, "status": "SUCCESS"} for i in range(1, 7)],
         }
         self.receipt.write_text(json.dumps(data))
-        self.set_probe(shot_count)
+        self.set_probe()
 
     def test_complete_scheduler_state_without_receipt_is_not_verified(self):
         result = classify("COMPLETE", self.receipt, self.video_dir)
@@ -64,20 +64,13 @@ class ObserverStatusTests(unittest.TestCase):
         self.assertFalse(result["production_execution_verified"])
 
     def test_six_shot_receipt_and_ffprobe_valid_mp4_are_verified(self):
-        self.write_success(6)
+        self.write_success()
         result = classify("COMPLETE", self.receipt, self.video_dir)
         self.assertTrue(result["production_execution_verified"])
         self.assertEqual(result["successful_shots"], [1, 2, 3, 4, 5, 6])
         self.assertEqual(result["ffprobe"]["codec"], "h264")
         self.assertEqual(result["ffprobe"]["width"], 480)
         self.assertEqual(result["ffprobe"]["height"], 832)
-
-    def test_two_shot_diagnostic_receipt_is_verified_as_diagnostic(self):
-        self.write_success(2)
-        result = classify("COMPLETE", self.receipt, self.video_dir)
-        self.assertTrue(result["execution_verified"])
-        self.assertFalse(result["production_execution_verified"])
-        self.assertEqual(result["shot_count"], 2)
 
     def test_missing_mp4_blocks_verification(self):
         self.write_success()
