@@ -85,6 +85,13 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertNotIn("  issues:", workflow)
         self.assertNotIn("  pull_request:", workflow)
 
+    def test_kaggle_execution_rejects_stale_complete_without_fresh_active_state(self):
+        workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
+        self.assertIn("saw_fresh_active_state=false", workflow)
+        self.assertIn("KAGGLE_FRESH_EXECUTION_OBSERVED=true", workflow)
+        self.assertIn("Ignoring COMPLETE: no QUEUED/RUNNING/COMPILING state observed", workflow)
+        self.assertIn('if [ "$saw_fresh_active_state" = "true" ]; then', workflow)
+
     def test_kaggle_kernel_attaches_cache_dataset_and_helper(self):
         workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
         self.assertIn('"dataset_sources":["hrootwe/wan22-model-cache"]', workflow)
