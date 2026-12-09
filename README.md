@@ -8,6 +8,18 @@ The selected direction is human-performance voice conversion, not TTS. Every nar
 
 See [The Architect voice pipeline](docs/architect-voice-pipeline.md) for the target voice, consent and privacy requirements, candidate components, QC gates, lip-sync order, and implementation steps. The voice-preparation workflow is currently maintained separately; secure transfer, authorized conversion and the final voice approval gate are not yet integrated into this production workflow. The existing LTX workflow still contains a legacy `edge-tts` narration step and is not compliant with the selected voice direction. Do not use its TTS output as The Architect's voice.
 
+## Anonymous ZeroGPU recovery for the current six-shot Short
+
+The workflow `.github/workflows/zerogpu-anonymous-six-shot.yml` resumes the preserved four-shot checkpoint and generates only shots 5 and 6 through the public `Lightricks/LTX-2.5` ZeroGPU Space. It sends no Hugging Face access token and does not spoof or rotate visitor identity.
+
+- One inference request is submitted per run; completed shots and final frames are checkpointed in a 90-day Actions artifact.
+- A daily schedule resumes the next missing shot. A 24-hour guard prevents duplicate submissions inside the anonymous quota window.
+- The live Space uses an `xlarge` allocation. The 3-second, 512×896 portrait request is preflighted against its published reservation formula before submission.
+- Quota/queue rejection is recorded as `WAITING_FOR_QUOTA`; it is never treated as a completed video.
+- The final output is `zerogpu_anonymous_six_shot_final.mp4` at 480×854 and 24 fps, with a JSON receipt.
+
+Hugging Face currently documents 2 minutes of daily GPU quota for unauthenticated ZeroGPU visitors. This is a recurring, resumable route, not unlimited compute; progress may take multiple daily windows.
+
 ## Submit a topic
 
 1. Open **Issues → New issue → Produce a cinematic anime Short**.
