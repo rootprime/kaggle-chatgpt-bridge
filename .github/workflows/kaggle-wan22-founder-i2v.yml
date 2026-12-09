@@ -159,7 +159,7 @@ jobs:
               echo "Kaggle kernel entered a terminal error/cancel state; collecting outputs and logs."
               kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
               kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
-              find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
+              find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
               cat output/kaggle-kernel.log
               exit 1
             fi
@@ -176,7 +176,7 @@ jobs:
             echo "No fresh execution transition to COMPLETE was observed within 5h45m; collecting logs without treating stale COMPLETE as success."
             kaggle kernels output "$KERNEL_ID" -p output > output/kaggle-output-retrieval.log 2>&1 || true
             kaggle kernels logs "$KERNEL_ID" > output/kaggle-kernel.log 2>&1 || true
-            find output -maxdepth 2 -type f -printf '%p %s bytes\\n' || true
+            find output -maxdepth 2 -type f -printf '%p %s bytes\n' || true
             cat output/kaggle-kernel.log
             exit 1
           fi
