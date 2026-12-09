@@ -194,6 +194,16 @@ def generate_one_shot(shot: int, report: dict) -> None:
 
     prompt = make_prompt(shot)
     seed = 20261210 + shot
+    duration_seconds = 3.0
+    frames = int(round(duration_seconds * 24)) // 8 * 8 + 1
+    # Mirror the live Lightricks Space's _duration formula and xlarge 2x quota multiplier.
+    requested_gpu_seconds = int(min(400, max(60, 30 + (768 * 512 * frames) / 1_500_000 + 8)))
+    quota_reservation_seconds = requested_gpu_seconds * 2
+    if quota_reservation_seconds > 120:
+        raise RuntimeError(f"Anonymous quota preflight: request would reserve {quota_reservation_seconds}s; unauthenticated daily allowance is 120s")
+    print(f"Anonymous ZeroGPU reservation preflight: {quota_reservation_seconds}s for {duration_seconds}s output", flush=True)
+    report["expected_quota_reservation_seconds"] = quota_reservation_seconds
+    report["requested_clip_seconds"] = duration_seconds
     attempted_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     report["last_attempt_at_utc"] = attempted_at
     report["last_attempted_shot"] = shot
@@ -204,7 +214,7 @@ def generate_one_shot(shot: int, report: dict) -> None:
         handle_file(str(input_frame)),
         768,
         512,
-        4.0,
+        duration_seconds,
         seed,
         "conv",
         False,
