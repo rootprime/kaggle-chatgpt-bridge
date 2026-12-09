@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from wan22_runtime import mount_model_cache, PhaseBudget, notify, restore_checkpoint_dataset, publish_checkpoint_dataset
 
-OUT = Path(os.environ.get("WAN22_OUTPUT_DIR", "/kaggle/working" if Path("/kaggle/working").exists() else "/content/wan22_working")).expanduser()
+OUT = Path(os.environ.get("WAN22_OUTPUT_DIR", "/kaggle/working" if Path("/kaggle/input").exists() else "/content/wan22_working")).expanduser()
 OUT.mkdir(parents=True, exist_ok=True)
 REPORT = OUT / "wan22_six_shot_receipt.json"
 IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
