@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/orchestrator-lint.yml'
       - '.github/workflows/ltx25-multishot-short.yml'
+      - '.github/workflows/kaggle-wan22-founder-i2v.yml'
       - '.github/workflows/package-final-shorts.yml'
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
@@ -18,6 +19,7 @@ on:
     paths:
       - '.github/workflows/orchestrator-lint.yml'
       - '.github/workflows/ltx25-multishot-short.yml'
+      - '.github/workflows/kaggle-wan22-founder-i2v.yml'
       - '.github/workflows/package-final-shorts.yml'
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
@@ -55,6 +57,7 @@ jobs:
           print("PASS: Wan 2.2 workflow YAML parsed; queued Kaggle kernels have a bounded 30-minute wait and diagnostic collection.")
 
           production_path=Path(".github/workflows/ltx25-multishot-short.yml")
+      - '.github/workflows/kaggle-wan22-founder-i2v.yml'")
           production=yaml.safe_load(production_path.read_text(encoding="utf-8"))
           assert isinstance(production,dict) and isinstance(production.get("jobs"),dict), "Production workflow YAML structure invalid"
           steps=production["jobs"]["produce-multishot"]["steps"]
