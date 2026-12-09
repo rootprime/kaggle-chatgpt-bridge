@@ -373,7 +373,7 @@ try:
             continue
         requirements.append(line)
     filtered_requirements = OUT / "comfyui-requirements-preserve-torch.txt"
-    filtered_requirements.write_text("\\n".join(requirements) + "\\n")
+    filtered_requirements.write_text("\n".join(requirements) + "\n")
     run([sys.executable, "-m", "pip", "install", "-r", str(filtered_requirements)])
     runtime_torch = subprocess.check_output(
         [sys.executable, "-c", "import json,torch; print(json.dumps({'version':torch.__version__,'cuda':torch.cuda.is_available()}))"],
