@@ -13,6 +13,8 @@ on:
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
+      - 'scripts/kaggle_observer_status.py'
+      - 'tests/test_kaggle_observer_status.py'
       - 'scripts/visual_qc.py'
   pull_request:
     paths:
@@ -26,6 +28,8 @@ on:
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
+      - 'scripts/kaggle_observer_status.py'
+      - 'tests/test_kaggle_observer_status.py'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +40,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test Kaggle observer evidence classification
+        run: PYTHONPATH=scripts python -m unittest discover -s tests -p "test_kaggle_observer_status.py" -v
+
       - name: Validate workflow YAML, embedded Python and final QC script
         run: |
           sudo apt-get update
