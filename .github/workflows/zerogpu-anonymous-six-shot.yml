@@ -1,0 +1,56 @@
+name: Anonymous ZeroGPU resumable six-shot continuation
+
+on:
+  push:
+    paths:
+      - '.github/workflows/zerogpu-anonymous-six-shot.yml'
+      - 'scripts/zerogpu_anonymous_resume.py'
+  schedule:
+    - cron: '30 22 * * *' # Daily at 04:00 IST; the script enforces the 24-hour anonymous quota window.
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: zerogpu-anonymous-six-shot
+  cancel-in-progress: false
+
+jobs:
+  continue-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Check out production code
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and anonymous ZeroGPU client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade gradio_client requests
+
+      - name: Resume exactly one missing shot anonymously
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/zerogpu_anonymous_resume.py
+          python scripts/zerogpu_anonymous_resume.py
+
+      - name: Preserve verified shots and resume receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerogpu-anonymous-six-shot
+          path: output/
+          if-no-files-found: warn
+          retention-days: 90
+          compression-level: 0
