@@ -50,7 +50,8 @@ class ObserverStatusTests(unittest.TestCase):
     def test_two_shot_diagnostic_receipt_is_verified_as_diagnostic(self):
         self.write_success(2)
         result = classify("COMPLETE", self.receipt, self.video_dir)
-        self.assertTrue(result["production_execution_verified"])
+        self.assertTrue(result["execution_verified"])
+        self.assertFalse(result["production_execution_verified"])
         self.assertEqual(result["shot_count"], 2)
 
     def test_missing_mp4_blocks_verification(self):
