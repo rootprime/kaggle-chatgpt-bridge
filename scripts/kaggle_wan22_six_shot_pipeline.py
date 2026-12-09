@@ -1,10 +1,10 @@
-import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback, hashlib
+import os, sys, json, time, base64, shutil, subprocess, urllib.parse, traceback, hashlib, re
 from pathlib import Path
 from datetime import datetime, timezone
 
 from wan22_runtime import mount_model_cache, PhaseBudget, notify, restore_checkpoint_dataset, publish_checkpoint_dataset
 
-OUT = Path("/kaggle/working")
+OUT = Path(os.environ.get("WAN22_OUTPUT_DIR", "/kaggle/working" if Path("/kaggle/working").exists() else "/content/wan22_working")).expanduser()
 OUT.mkdir(parents=True, exist_ok=True)
 REPORT = OUT / "wan22_six_shot_receipt.json"
 IMAGE_B64 = "__CHARACTER_IMAGE_BASE64__"
@@ -355,12 +355,35 @@ try:
     phase("INSTALLING_SYSTEM_DEPENDENCIES")
     run(["apt-get", "update", "-y"], stdout=subprocess.DEVNULL)
     run(["apt-get", "install", "-y", "ffmpeg"], stdout=subprocess.DEVNULL)
-    comfy = Path("/kaggle/working/ComfyUI")
+    comfy = Path(os.environ.get("WAN22_COMFYUI_DIR", str(OUT / "ComfyUI"))).expanduser()
     if not comfy.exists():
+        comfy.parent.mkdir(parents=True, exist_ok=True)
         run(["git", "clone", "--depth", "1", "https://github.com/Comfy-Org/ComfyUI.git", str(comfy)])
-    run([sys.executable, "-m", "pip", "install", "-r", str(comfy / "requirements.txt")])
 
-    model_base = Path("/tmp/ComfyUI_Storage/models")
+    # Preserve the preinstalled CUDA-enabled torch/torchvision stack. Installing
+    # ComfyUI's unpinned torch requirements can silently replace it with an
+    # incompatible wheel and make the GPU disappear in Kaggle or Colab.
+    requirements = []
+    for raw_line in (comfy / "requirements.txt").read_text().splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        package = re.split(r"[<=>!~\\[]", line, maxsplit=1)[0].strip().lower()
+        if package in {"torch", "torchvision"}:
+            continue
+        requirements.append(line)
+    filtered_requirements = OUT / "comfyui-requirements-preserve-torch.txt"
+    filtered_requirements.write_text("\\n".join(requirements) + "\\n")
+    run([sys.executable, "-m", "pip", "install", "-r", str(filtered_requirements)])
+    runtime_torch = subprocess.check_output(
+        [sys.executable, "-c", "import json,torch; print(json.dumps({'version':torch.__version__,'cuda':torch.cuda.is_available()}))"],
+        text=True, timeout=60,
+    )
+    torch_status = json.loads(runtime_torch.strip().splitlines()[-1])
+    if not torch_status.get("cuda"):
+        raise RuntimeError("ComfyUI dependency setup left the Python environment without CUDA-enabled PyTorch: " + runtime_torch)
+
+    model_base = Path(os.environ.get("WAN22_COMFYUI_MODEL_DIR", "/tmp/ComfyUI_Storage/models")).expanduser()
     model_base.mkdir(parents=True, exist_ok=True)
     model_link = comfy / "models"
     if model_link.is_symlink():
