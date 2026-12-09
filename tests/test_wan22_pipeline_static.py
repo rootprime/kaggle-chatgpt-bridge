@@ -14,12 +14,14 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         ast.parse(source.replace("__CHARACTER_IMAGE_BASE64__", "ZmFrZQ=="))
 
-    def test_dual_reference_inputs_are_distinct(self):
+    def test_wan22_ti2v_uses_native_48_channel_image_latent_path(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
-        self.assertIn('"start_image": ["13", 0]', source)
-        self.assertIn('"ref_pad_image": ["7", 0]', source)
+        self.assertIn('"class_type": "Wan22ImageToVideoLatent"', source)
+        self.assertIn('"start_image": ["7", 0]', source)
+        self.assertIn('/object_info/Wan22ImageToVideoLatent', source)
+        self.assertNotIn('"class_type": "WanImageToVideo"', source)
+        self.assertNotIn('"ref_pad_image"', source)
         self.assertIn('previous_final = final_frame', source)
-        self.assertIn('ref_pad_image', source)
         self.assertIn('WAN22_SIX_SHOT_SUCCESS', source)
         self.assertIn('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))', source)
         self.assertIn('for shot in SHOTS[:SHOT_LIMIT]', source)
