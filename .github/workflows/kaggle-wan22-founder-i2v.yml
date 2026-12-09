@@ -2,15 +2,6 @@ name: Kaggle Wan 2.2 Founder Image-to-Video Test
 
 on:
   workflow_dispatch:
-    inputs:
-      shot_count:
-        description: "Explicit manual dispatch only; use six shots for production"
-        required: true
-        type: choice
-        options:
-          - "2"
-          - "6"
-        default: "6"
 
 permissions:
   contents: read
@@ -26,7 +17,7 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       GH_TOKEN: ${{ github.token }}
       KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-7
-      WAN22_SHOT_LIMIT: ${{ inputs.shot_count || '6' }}
+      WAN22_SHOT_LIMIT: '6'
 
     steps:
       - name: Checkout
@@ -100,7 +91,7 @@ jobs:
           compile(bundled,"main.py","exec")
           (root/"main.py").write_text(bundled)
           print("Bundled runtime helper into main.py; no sibling-module import required.")
-          print("WAN22_SHOT_LIMIT", os.environ.get("WAN22_SHOT_LIMIT", "2"))
+          print("WAN22_SHOT_LIMIT", os.environ.get("WAN22_SHOT_LIMIT", "6"))
           metadata={
             "id":os.environ["KAGGLE_USERNAME"]+"/"+os.environ["KERNEL_SLUG"],
             "title":"chatgpt bridge wan22 founder i2v 7",
@@ -183,16 +174,16 @@ jobs:
           cat output/wan22_six_shot_receipt.json
           python - <<'PY'
           import json, os
-          expected=int(os.environ.get("WAN22_SHOT_LIMIT","2"))
+          expected=int(os.environ.get("WAN22_SHOT_LIMIT","6"))
           with open("output/wan22_six_shot_receipt.json") as f: r=json.load(f)
-          expected_status="WAN22_SIX_SHOT_SUCCESS" if expected==6 else "WAN22_TWO_SHOT_CONTINUITY_SUCCESS"
+          expected_status="WAN22_SIX_SHOT_SUCCESS"
           if r.get("status")!=expected_status:
               raise SystemExit("Wan 2.2 continuity run did not produce a validated output: "+str(r.get("status")))
           requested_ids=set(range(1,expected+1))
           successful={x.get("shot") for x in r.get("shots",[]) if x.get("status")=="SUCCESS"}
           if not requested_ids.issubset(successful):
               raise SystemExit(f"Receipt does not contain successful checkpoints for requested shots {sorted(requested_ids)}")
-          p="output/wan22_six_shot_final.mp4" if expected==6 else "output/wan22_2shot_continuity_test.mp4"
+          p="output/wan22_six_shot_final.mp4"
           if not os.path.isfile(p) or os.path.getsize(p)<100000:
               raise SystemExit("Final MP4 missing or too small")
           print("Validated MP4:",os.path.getsize(p),"bytes")
@@ -205,7 +196,6 @@ jobs:
           name: wan22-founder-i2v-kaggle-t4
           path: |
             output/wan22_six_shot_final.mp4
-            output/wan22_2shot_continuity_test.mp4
             output/wan22_six_shot_receipt.json
             output/shot_*.mp4
             output/shot_*_final.png
