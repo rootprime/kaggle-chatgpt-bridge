@@ -29,7 +29,7 @@ The current ComfyUI `WanImageToVideo` schema documents both `start_image` and op
 - `start_image`: previous shot's exact final frame; this initializes the next sequence.
 - `ref_pad_image`: persistent Founder Base Character image; its pixels are used for reference padding while the start frame anchors the immediate action state.
 
-The node documentation describes `ref_pad_image` as SVI-style anti-drift padding and notes that it takes effect when `start_image` is also supplied. Use these as distinct image inputs; do not create a collage. Verify the installed ComfyUI runtime exposes this input before submitting a GPU job. This is reference conditioning, not a guarantee of perfect identity preservation; inspect the two-shot result.
+The node documentation describes `ref_pad_image` as SVI-style anti-drift padding and notes that it takes effect when `start_image` is also supplied. Use these as distinct image inputs; do not create a collage. Verify the installed ComfyUI runtime exposes this input before submitting a GPU job. This is reference conditioning, not a guarantee of perfect identity preservation; the six-shot output must be reviewed for identity drift and boundary continuity.
 
 ## Persistent model Dataset
 
@@ -92,14 +92,9 @@ A notification channel must be configured and tested before claiming push notifi
 - Never advance to shot N+1 until shot N passes basic output validation.
 - No new GPU run until static checks pass and the required Dataset and notification prerequisites are satisfied.
 
-## Two-shot gate before six-shot production
+## Production execution policy
 
-The generation workflow exposes a manual `shot_count` choice:
-
-- `2` (default): generate two connected shots and produce `wan22_2shot_continuity_test.mp4`. Inspect the boundary and confirm the identity reference remains stable.
-- `6`: resume accepted two-shot checkpoints and generate the remaining four shots, then produce `wan22_six_shot_final.mp4`.
-
-The workflow source injects this value into the Kaggle kernel script; it does not change the kernel slug/title. A two-shot test is not labelled as a finished six-shot Short.
+The production path is fixed to six sequential shots. Two-shot diagnostic mode is disabled; do not spend another GPU session on a shortened test. The workflow writes only `wan22_six_shot_final.mp4` and only a six-shot receipt can be marked as production success.
 
 ## Implementation order
 
@@ -109,8 +104,8 @@ The workflow source injects this value into the Kaggle kernel script; it does no
 4. Inspect Wan/ComfyUI support for separate identity conditioning.
 5. Implement sequential shot manifest, exact last-frame handoff and resumable checkpoints.
 6. Add stitching and continuity QC.
-7. Run a two-shot 480 x 832 continuity test.
-8. Only after acceptance, scale to six shots.
+7. Run the six-shot 480 x 832 production sequence once the full static preflight and cache checks pass.
+8. Verify all six shot checkpoints, continuity handoffs, and the final fully decoded MP4.
 
 ## Current known baseline
 
