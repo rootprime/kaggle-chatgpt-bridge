@@ -21,7 +21,6 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertIn('previous_final = final_frame', source)
         self.assertIn('ref_pad_image', source)
         self.assertIn('WAN22_SIX_SHOT_SUCCESS', source)
-        self.assertIn('WAN22_TWO_SHOT_CONTINUITY_SUCCESS', source)
         self.assertIn('SHOT_LIMIT = int(os.environ.get("WAN22_SHOT_LIMIT", "6"))', source)
         self.assertIn('for shot in SHOTS[:SHOT_LIMIT]', source)
         self.assertIn('"-vf", "reverse", "-frames:v", "1"', source)
@@ -55,10 +54,9 @@ class Wan22PipelineStaticTests(unittest.TestCase):
 
     def test_six_shot_manual_default_and_explicit_dispatch_are_wired(self):
         workflow = (ROOT / ".github/workflows/kaggle-wan22-founder-i2v.yml").read_text()
-        self.assertIn('shot_count:', workflow)
-        self.assertIn('default: "6"', workflow)
-        self.assertIn('- "2"', workflow)
-        self.assertIn('- "6"', workflow)
+        self.assertIn("WAN22_SHOT_LIMIT: '6'", workflow)
+        self.assertNotIn("shot_count:", workflow)
+        self.assertNotIn("wan22_2shot_continuity_test.mp4", workflow)
         self.assertIn('requested_ids.issubset(successful)', workflow)
         self.assertIn('WAN22_SHOT_LIMIT', workflow)
         self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow)
