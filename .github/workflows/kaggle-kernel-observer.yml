@@ -25,6 +25,9 @@ jobs:
       KERNEL_SLUG: chatgpt-bridge-wan22-founder-i2v-7
       ISSUE_BODY: ${{ github.event_name == 'issues' && github.event.issue.body || '' }}
     steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Configure Kaggle CLI
         shell: bash
         run: |
