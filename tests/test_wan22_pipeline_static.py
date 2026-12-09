@@ -33,6 +33,17 @@ class Wan22PipelineStaticTests(unittest.TestCase):
         self.assertNotIn('download(base+"vae/', source)
         self.assertNotIn('download(base+"text_encoders/', source)
 
+    def test_shot_and_final_mp4_require_full_decode_and_codec_qc(self):
+        source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
+        self.assertIn('def inspect_mp4(path: Path, expected_fps: int, duration_range:', source)
+        self.assertIn('"codec_name"', source)
+        self.assertIn('"r_frame_rate"', source)
+        self.assertIn('"full_decode": True', source)
+        self.assertIn('"ffmpeg", "-v", "error", "-i", str(path)', source)
+        self.assertIn('final_qc = inspect_mp4(final, 24, final_duration_range)', source)
+        self.assertIn('"final_mp4_qc": final_qc', source)
+        self.assertIn('inspect_mp4(video_path, FPS, (3.5, 4.6))', source)
+
     def test_watchdog_is_notification_only(self):
         source = (ROOT / "scripts/kaggle_wan22_six_shot_pipeline.py").read_text()
         helper = (ROOT / "scripts/wan22_runtime.py").read_text()
