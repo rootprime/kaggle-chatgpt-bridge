@@ -13,6 +13,7 @@ on:
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
+      - 'colab/**'
       - 'scripts/visual_qc.py'
   pull_request:
     paths:
@@ -305,4 +306,21 @@ jobs:
             result=subprocess.run([sys.executable,"scripts/create_human_review_checklist.py","--package",str(root)])
             assert result.returncode!=0, "identical Shorts must be rejected"
           print("PASS: review checklist is created only for two distinct technically passed Shorts and keeps publication unapproved.")
+          PY
+
+      - name: Validate Colab worker and notebook
+        run: |
+          python -m py_compile colab/colab_worker.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          nb=json.loads(Path("colab/colab_github_worker.ipynb").read_text(encoding="utf-8"))
+          assert nb.get("nbformat")==4
+          assert len([c for c in nb["cells"] if c["cell_type"]=="code"]) >= 3
+          worker=Path("colab/colab_worker.py").read_text(encoding="utf-8")
+          assert "rootprime/Audio" in worker
+          assert 'userdata.get("GH_TOKEN")' in worker
+          assert "Wan-AI/Wan2.1-T2V-1.3B-Diffusers" in worker
+          assert "COLAB_DONE" in worker and "COLAB_FAILED" in worker
+          print("PASS: Colab worker compiles; notebook JSON and private-output safeguards validated.")
           PY
