@@ -1,0 +1,30 @@
+name: ZeroGPU cooldown receipt tests
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/zerogpu_anonymous_resume.py'
+      - 'tests/test_zerogpu_cooldown_receipt.py'
+      - '.github/workflows/zerogpu-cooldown-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/zerogpu_anonymous_resume.py'
+      - 'tests/test_zerogpu_cooldown_receipt.py'
+      - '.github/workflows/zerogpu-cooldown-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cooldown-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - run: python -m py_compile scripts/zerogpu_anonymous_resume.py tests/test_zerogpu_cooldown_receipt.py
+      - run: python -m unittest discover -s tests -p 'test_zerogpu_cooldown_receipt.py' -v
