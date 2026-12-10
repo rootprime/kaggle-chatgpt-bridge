@@ -319,6 +319,31 @@ def assemble(report: dict) -> None:
     print("Six-shot MP4 assembled and validated:", json.dumps(report, indent=2), flush=True)
 
 
+def mark_waiting_for_cooldown(report: dict, next_shot: int, now: datetime | None = None) -> dict:
+    """Persist an honest resumable state when quota cooldown blocks the next shot."""
+    now = now or datetime.now(timezone.utc)
+    last_attempt = report.get("last_attempt_at_utc")
+    retry_after = None
+    if last_attempt:
+        try:
+            last_dt = datetime.fromisoformat(str(last_attempt).replace("Z", "+00:00"))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            retry_after = last_dt.astimezone(timezone.utc).timestamp() + 24 * 60 * 60
+        except (TypeError, ValueError):
+            retry_after = None
+    if retry_after is None or retry_after <= now.timestamp():
+        retry_after = now.timestamp() + 24 * 60 * 60
+    report.update({
+        "status": "WAITING_FOR_COOLDOWN",
+        "blocked_at_shot": next_shot,
+        "retry_after_utc": datetime.fromtimestamp(retry_after, timezone.utc).isoformat().replace("+00:00", "Z"),
+        "updated_at_utc": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "retry_policy": "Resume from the last verified contiguous shot after the anonymous 24-hour quota window; no duplicate request is submitted during cooldown.",
+    })
+    return report
+
+
 def main() -> int:
     count, restore = restore_checkpoint()
     (OUT / "topic.txt").write_text(TOPIC + "\n", encoding="utf-8")
@@ -355,7 +380,11 @@ def main() -> int:
             last_dt = datetime.fromisoformat(str(last_attempt).replace("Z", "+00:00"))
             age = (datetime.now(timezone.utc) - last_dt).total_seconds()
             if age < 24 * 60 * 60:
-                print(f"Anonymous ZeroGPU cooldown guard: last attempt was {age:.0f}s ago; no duplicate request submitted.", flush=True)
+                next_shot = count + 1
+                mark_waiting_for_cooldown(report, next_shot)
+                report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+                print(f"Anonymous ZeroGPU cooldown guard: last attempt was {age:.0f}s ago; shot {next_shot} remains queued until {report['retry_after_utc']}.", flush=True)
+                print(json.dumps(report, indent=2), flush=True)
                 return 0
         except Exception as exc:
             print(f"Ignoring unreadable last_attempt_at_utc value: {exc}", flush=True)
