@@ -56,6 +56,37 @@ def has_complete_shot_provenance(report: Any, shot_count: int) -> bool:
     )
 
 
+def restored_scheduler_records(
+    report_records: Any,
+    completed_shots: Iterable[int],
+    shots_dir: str | Path,
+) -> list[dict[str, Any]]:
+    """Rebuild scheduler checkpoint rows without discarding report provenance."""
+    records = report_records if isinstance(report_records, list) else []
+    by_shot = {
+        int(item["shot"]): item
+        for item in records
+        if isinstance(item, dict) and str(item.get("shot", "")).isdigit()
+    }
+    restored = []
+    for shot in sorted({int(value) for value in completed_shots}):
+        source = by_shot.get(shot, {})
+        row: dict[str, Any] = {
+            "shot": shot,
+            "artifact": str(Path(shots_dir) / f"shot_{shot}.mp4"),
+            "restored_checkpoint": True,
+        }
+        for key in (
+            "provider", "model", "prompt_sha256", "continuity_input",
+            "continuity_output", "worker_id", "allocation_id",
+        ):
+            value = source.get(key)
+            if value not in (None, ""):
+                row[key] = value
+        restored.append(row)
+    return restored
+
+
 def select_best_checkpoint(candidates: list[tuple]) -> tuple | None:
     """Candidate tuple order remains (shot_count, created_at, size, ...)."""
     return max(candidates, key=lambda item: (item[0], item[1], item[2])) if candidates else None
