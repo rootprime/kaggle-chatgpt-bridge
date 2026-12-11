@@ -17,7 +17,7 @@ def normalize_topic(value: str | None) -> str:
     if value.startswith("RUN_LTX25:"):
         value = value[len("RUN_LTX25:"):].strip()
     value = re.split(
-        r"\\s+[—–-]\\s*(?:retry|rerun|resume|quota(?:\\s+retry)?|after\\s+(?:agnes|quota)|launch\\s+production|extended\\s+queue\\s+attempt|research-grounded\\s+six-shot\\s+production).*$",
+        r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)|launch\s+production|extended\s+queue\s+attempt|research-grounded\s+six-shot\s+production).*$",
         value, flags=re.I, maxsplit=1
     )[0]
     return " ".join(value.split())[:400]
