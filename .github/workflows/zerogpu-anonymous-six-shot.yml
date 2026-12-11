@@ -5,8 +5,6 @@ on:
     paths:
       - '.github/workflows/zerogpu-anonymous-six-shot.yml'
       - 'scripts/zerogpu_anonymous_resume.py'
-  schedule:
-    - cron: '*/15 * * * *' # Retry every 15 minutes; the script's 24-hour guard prevents duplicate GPU requests.
   workflow_dispatch:
 
 permissions:
