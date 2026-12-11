@@ -58,6 +58,15 @@ class SchedulerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_worker_registry(path)
 
+    def test_scheduler_rejects_duplicate_credentials_for_multiple_workers(self):
+        workers = [allocation("w1", "project-a", "TOKEN_A"),
+                   allocation("w2", "project-b", "TOKEN_B")]
+        with self.assertRaisesRegex(ValueError, "same credential"):
+            ShotScheduler(
+                workers, {"w1": FakeAdapter(), "w2": FakeAdapter()},
+                {"TOKEN_A": "same-secret", "TOKEN_B": "same-secret"},
+            )
+
     def test_registry_allows_one_personal_free_allocation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "workers.json"
