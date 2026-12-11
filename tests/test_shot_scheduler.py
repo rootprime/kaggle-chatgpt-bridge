@@ -16,7 +16,7 @@ class FakeAdapter:
         self.fail_quota_on = fail_quota_on
         self.calls = []
 
-    def check_quota(self):
+    def check_quota(self, credential):
         return self.quota
 
     def generate(self, shot_number, prompt, continuity_frame, credential):
