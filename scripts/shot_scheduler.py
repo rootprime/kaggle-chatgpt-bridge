@@ -101,6 +101,7 @@ class JobState:
     completed_shots: list[int] = field(default_factory=list)
     shot_records: list[dict[str, Any]] = field(default_factory=list)
     worker_history: list[dict[str, Any]] = field(default_factory=list)
+    unavailable_workers: list[str] = field(default_factory=list)
     next_shot: int = 1
     last_error: str | None = None
     updated_at_utc: str | None = None
@@ -145,129 +146,166 @@ class ShotScheduler:
                 and worker.worker_id in self.adapters
                 and self.credentials.get(worker.credential_env)]
 
+    def generate_one(
+        self,
+        state: JobState,
+        state_path: str | Path,
+        shot_number: int,
+        prompt: str,
+        continuity_frame: str,
+    ) -> tuple[dict[str, Any], WorkerAllocation] | None:
+        """Generate one shot with persisted worker failover; does not checkpoint the artifact."""
+        state.status = "RUNNING"
+        state.next_shot = shot_number
+        state.save(state_path)
+        excluded = set(state.unavailable_workers)
+        while True:
+            candidates = self._eligible_workers(excluded)
+            if not candidates:
+                state.status = "WAITING_FOR_ELIGIBLE_WORKER"
+                state.last_error = "No eligible authorized allocation has usable quota and credentials."
+                state.save(state_path)
+                return None
+
+            selected = None
+            for worker in candidates:
+                try:
+                    remaining = self.adapters[worker.worker_id].check_quota(
+                        self.credentials[worker.credential_env]
+                    )
+                except QuotaExhausted as exc:
+                    state.worker_history.append({
+                        "worker_id": worker.worker_id, "shot": shot_number,
+                        "event": "QUOTA_EXHAUSTED", "error": str(exc)[:500],
+                    })
+                    excluded.add(worker.worker_id)
+                    state.unavailable_workers = sorted(excluded)
+                    state.save(state_path)
+                    continue
+                except Exception as exc:
+                    state.worker_history.append({
+                        "worker_id": worker.worker_id, "shot": shot_number,
+                        "event": "QUOTA_PREFLIGHT_FAILED", "error": str(exc)[:500],
+                    })
+                    excluded.add(worker.worker_id)
+                    state.unavailable_workers = sorted(excluded)
+                    state.save(state_path)
+                    continue
+                if remaining <= 0:
+                    state.worker_history.append({
+                        "worker_id": worker.worker_id, "shot": shot_number,
+                        "event": "QUOTA_EXHAUSTED",
+                    })
+                    excluded.add(worker.worker_id)
+                    state.unavailable_workers = sorted(excluded)
+                    state.save(state_path)
+                    continue
+                selected = worker
+                break
+
+            if selected is None:
+                continue
+
+            adapter = self.adapters[selected.worker_id]
+            credential = self.credentials[selected.credential_env]
+            for attempt in range(self.transient_retries + 1):
+                try:
+                    raw = adapter.generate(
+                        shot_number, prompt, continuity_frame, credential
+                    )
+                    state.worker_history.append({
+                        "worker_id": selected.worker_id, "shot": shot_number,
+                        "event": "GENERATION_RETURNED",
+                    })
+                    state.last_error = None
+                    state.save(state_path)
+                    return raw, selected
+                except QuotaExhausted as exc:
+                    state.worker_history.append({
+                        "worker_id": selected.worker_id, "shot": shot_number,
+                        "event": "QUOTA_EXHAUSTED_DURING_JOB",
+                        "error": str(exc)[:500],
+                    })
+                    excluded.add(selected.worker_id)
+                    state.unavailable_workers = sorted(excluded)
+                    state.save(state_path)
+                    break
+                except TransientProviderError as exc:
+                    if attempt < self.transient_retries:
+                        continue
+                    state.worker_history.append({
+                        "worker_id": selected.worker_id, "shot": shot_number,
+                        "event": "TRANSIENT_FAILURE", "error": str(exc)[:500],
+                    })
+                    excluded.add(selected.worker_id)
+                    state.unavailable_workers = sorted(excluded)
+                    state.save(state_path)
+                    break
+                except Exception as exc:
+                    state.status = "FAILED"
+                    state.last_error = f"{type(exc).__name__}: {exc}"[:1000]
+                    state.save(state_path)
+                    raise
+
+    def checkpoint_shot(
+        self,
+        state: JobState,
+        state_path: str | Path,
+        shot_number: int,
+        artifact_record: dict[str, Any],
+        worker: WorkerAllocation,
+    ) -> JobState:
+        """Persist a validated durable artifact and its worker provenance."""
+        if not isinstance(artifact_record, dict) or not artifact_record.get("artifact"):
+            raise InvalidShot("A durable artifact record is required before checkpointing")
+        record = dict(artifact_record)
+        record.update({
+            "shot": shot_number,
+            "worker_id": worker.worker_id,
+            "allocation_id": worker.allocation_id,
+            "provider": worker.provider,
+        })
+        state.shot_records = [
+            item for item in state.shot_records
+            if int(item.get("shot", -1)) != shot_number
+        ]
+        state.shot_records.append(record)
+        state.completed_shots = sorted(set(state.completed_shots + [shot_number]))
+        state.worker_history.append({
+            "worker_id": worker.worker_id, "shot": shot_number,
+            "event": "SHOT_CHECKPOINTED",
+        })
+        state.next_shot = shot_number + 1
+        state.status = "RUNNING"
+        state.last_error = None
+        state.save(state_path)
+        return state
+
     def run(self, state: JobState, state_path: str | Path,
             prompt_for_shot: Callable[[int], str],
             continuity_frame_for_shot: Callable[[int], str],
             validate_and_checkpoint: Callable[[int, dict[str, Any], WorkerAllocation], dict[str, Any]]) -> JobState:
         state.status = "RUNNING"
         state.save(state_path)
-        unavailable_workers: set[str] = set()
         for shot in range(1, state.total_shots + 1):
             if shot in state.completed_shots:
                 continue
-
-            excluded: set[str] = set(unavailable_workers)
-            generated = False
-            while True:
-                candidates = self._eligible_workers(excluded)
-                if not candidates:
-                    state.status = "WAITING_FOR_ELIGIBLE_WORKER"
-                    state.next_shot = shot
-                    state.last_error = "No eligible authorized allocation has usable credentials."
-                    state.save(state_path)
-                    return state
-
-                selected: WorkerAllocation | None = None
-                for worker in candidates:
-                    try:
-                        remaining = self.adapters[worker.worker_id].check_quota(self.credentials[worker.credential_env])
-                    except QuotaExhausted as exc:
-                        state.worker_history.append({
-                            "worker_id": worker.worker_id, "shot": shot,
-                            "event": "QUOTA_EXHAUSTED",
-                            "error": str(exc)[:500],
-                        })
-                        excluded.add(worker.worker_id)
-                        unavailable_workers.add(worker.worker_id)
-                        continue
-                    except Exception as exc:
-                        state.worker_history.append({
-                            "worker_id": worker.worker_id, "shot": shot,
-                            "event": "QUOTA_PREFLIGHT_FAILED", "error": str(exc)[:500],
-                        })
-                        excluded.add(worker.worker_id)
-                        unavailable_workers.add(worker.worker_id)
-                        continue
-                    if remaining <= 0:
-                        state.worker_history.append({
-                            "worker_id": worker.worker_id, "shot": shot,
-                            "event": "QUOTA_EXHAUSTED",
-                        })
-                        excluded.add(worker.worker_id)
-                        unavailable_workers.add(worker.worker_id)
-                        continue
-                    selected = worker
-                    break
-
-                if selected is None:
-                    continue
-
-                adapter = self.adapters[selected.worker_id]
-                credential = self.credentials[selected.credential_env]
-                for attempt in range(self.transient_retries + 1):
-                    try:
-                        raw = adapter.generate(
-                            shot, prompt_for_shot(shot),
-                            continuity_frame_for_shot(shot), credential,
-                        )
-                        record = validate_and_checkpoint(shot, raw, selected)
-                        if not isinstance(record, dict) or not record.get("artifact"):
-                            raise InvalidShot("Validator did not return a durable artifact record")
-                        record.update({
-                            "shot": shot,
-                            "worker_id": selected.worker_id,
-                            "allocation_id": selected.allocation_id,
-                            "provider": selected.provider,
-                        })
-                        state.shot_records = [r for r in state.shot_records
-                                              if int(r.get("shot", -1)) != shot]
-                        state.shot_records.append(record)
-                        state.completed_shots = sorted(set(state.completed_shots + [shot]))
-                        state.worker_history.append({
-                            "worker_id": selected.worker_id, "shot": shot,
-                            "event": "SHOT_CHECKPOINTED",
-                        })
-                        state.next_shot = shot + 1
-                        state.last_error = None
-                        state.save(state_path)
-                        generated = True
-                        break
-                    except QuotaExhausted as exc:
-                        state.worker_history.append({
-                            "worker_id": selected.worker_id, "shot": shot,
-                            "event": "QUOTA_EXHAUSTED_DURING_JOB",
-                            "error": str(exc)[:500],
-                        })
-                        excluded.add(selected.worker_id)
-                        unavailable_workers.add(selected.worker_id)
-                        state.save(state_path)
-                        break
-                    except TransientProviderError as exc:
-                        if attempt < self.transient_retries:
-                            continue
-                        state.worker_history.append({
-                            "worker_id": selected.worker_id, "shot": shot,
-                            "event": "TRANSIENT_FAILURE",
-                            "error": str(exc)[:500],
-                        })
-                        excluded.add(selected.worker_id)
-                        unavailable_workers.add(selected.worker_id)
-                        state.save(state_path)
-                        break
-                    except Exception as exc:
-                        state.status = "FAILED"
-                        state.next_shot = shot
-                        state.last_error = f"{type(exc).__name__}: {exc}"[:1000]
-                        state.save(state_path)
-                        raise
-                if generated:
-                    break
-
-            if not generated:
-                # Retry this same shot on another eligible allocation. No completed
-                # shot is ever resubmitted because the loop skips its checkpoint.
-                continue
-
+            generated = self.generate_one(
+                state, state_path, shot,
+                prompt_for_shot(shot), continuity_frame_for_shot(shot),
+            )
+            if generated is None:
+                return state
+            raw, worker = generated
+            try:
+                record = validate_and_checkpoint(shot, raw, worker)
+                self.checkpoint_shot(state, state_path, shot, record, worker)
+            except Exception as exc:
+                state.status = "FAILED"
+                state.next_shot = shot
+                state.last_error = f"{type(exc).__name__}: {exc}"[:1000]
+                state.save(state_path)
+                raise
         state.status = "ALL_SHOTS_COMPLETE"
         state.next_shot = state.total_shots + 1
         state.last_error = None
