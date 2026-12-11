@@ -20,8 +20,9 @@ jobs:
           python-version: "3.11"
       - name: Validate resumable shot scheduler
         run: |
-          python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py
+          python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py scripts/checkpoint_recovery.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py tests/test_checkpoint_recovery.py
           python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+          python -m unittest discover -s tests -p "test_checkpoint_recovery.py" -v
           python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
       - name: Validate YAML, embedded Python and production safety gates
         run: |
@@ -42,6 +43,8 @@ jobs:
           assert "needs_generation=" in source and "LTX_WORKER_REGISTRY_JSON" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
           assert "preserving shot provenance" in source
+          assert "Persist provenance alongside every durable shot checkpoint" in source
+          assert "safe_extract_checkpoint" in source
           assert ("edge" + "-tts") not in source and ("edge" + "_tts") not in source
           assert ("Communicate" + "(") not in source
           assert ("output/final_" + "short.mp4") not in source
