@@ -66,6 +66,11 @@ jobs:
           assert "visual_composition_qc_status" in source
           assert "visual_composition_human_review_required" in source
           assert "visual_composition_qc_status" in source and "visual_composition_human_review_required" in source
+          assert "visual_qc_evidence_valid" in source
+          assert "visual_composition_evidence_valid" in source
+          assert "continuity_frame_evidence_valid" in source
+          assert "visual_valid and composition_valid" in source
+          assert "continuity_valid and identity_valid" in source
           assert "scripts/continuity_frame_qc.py" in source
           assert "continuity_frame_qc_report.json" in source
           assert "scripts/character_identity_qc.py" in source
