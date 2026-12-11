@@ -163,6 +163,15 @@ class ShotScheduler:
                 for worker in candidates:
                     try:
                         remaining = self.adapters[worker.worker_id].check_quota(self.credentials[worker.credential_env])
+                    except QuotaExhausted as exc:
+                        state.worker_history.append({
+                            "worker_id": worker.worker_id, "shot": shot,
+                            "event": "QUOTA_EXHAUSTED",
+                            "error": str(exc)[:500],
+                        })
+                        excluded.add(worker.worker_id)
+                        unavailable_workers.add(worker.worker_id)
+                        continue
                     except Exception as exc:
                         state.worker_history.append({
                             "worker_id": worker.worker_id, "shot": shot,
