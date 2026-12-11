@@ -29,7 +29,7 @@ permissions:
 
 concurrency:
   group: ltx25-multishot-production
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   produce-multishot:
