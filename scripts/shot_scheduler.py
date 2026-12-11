@@ -143,11 +143,12 @@ class ShotScheduler:
             validate_and_checkpoint: Callable[[int, dict[str, Any], WorkerAllocation], dict[str, Any]]) -> JobState:
         state.status = "RUNNING"
         state.save(state_path)
+        unavailable_workers: set[str] = set()
         for shot in range(1, state.total_shots + 1):
             if shot in state.completed_shots:
                 continue
 
-            excluded: set[str] = set()
+            excluded: set[str] = set(unavailable_workers)
             generated = False
             while True:
                 candidates = self._eligible_workers(excluded)
@@ -168,6 +169,7 @@ class ShotScheduler:
                             "event": "QUOTA_PREFLIGHT_FAILED", "error": str(exc)[:500],
                         })
                         excluded.add(worker.worker_id)
+                        unavailable_workers.add(worker.worker_id)
                         continue
                     if remaining <= 0:
                         state.worker_history.append({
@@ -175,6 +177,7 @@ class ShotScheduler:
                             "event": "QUOTA_EXHAUSTED",
                         })
                         excluded.add(worker.worker_id)
+                        unavailable_workers.add(worker.worker_id)
                         continue
                     selected = worker
                     break
@@ -219,6 +222,7 @@ class ShotScheduler:
                             "error": str(exc)[:500],
                         })
                         excluded.add(selected.worker_id)
+                        unavailable_workers.add(selected.worker_id)
                         state.save(state_path)
                         break
                     except TransientProviderError as exc:
@@ -230,6 +234,7 @@ class ShotScheduler:
                             "error": str(exc)[:500],
                         })
                         excluded.add(selected.worker_id)
+                        unavailable_workers.add(selected.worker_id)
                         state.save(state_path)
                         break
                     except Exception as exc:
