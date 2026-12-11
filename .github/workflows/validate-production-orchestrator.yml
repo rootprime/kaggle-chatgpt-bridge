@@ -45,6 +45,9 @@ jobs:
           assert "preserving shot provenance" in source
           assert "Persist provenance alongside every durable shot checkpoint" in source
           assert "safe_extract_checkpoint" in source
+          assert "restored_scheduler_records" in source
+          assert 'prior_record["continuity_input"]="restored checkpoint"' not in source
+          assert source.index("generation_records=list(prior_report.get") < source.index("if needs_generation:")
           record_append = source.index("generation_records.append(")
           report_persist = source.index('save_recovery_state("RUNNING")', record_append)
           scheduler_checkpoint = source.index("scheduler.checkpoint_shot(", record_append)
