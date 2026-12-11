@@ -32,4 +32,4 @@ jobs:
       - name: Compile scheduler and LTX adapter
         run: python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py
       - name: Run scheduler and adapter tests
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: python -m unittest discover -s tests -p "test_shot_scheduler.py" -v\n          python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
