@@ -66,6 +66,8 @@ jobs:
           assert "character_identity_review_contact_sheet.jpg" in source
           assert "character_identity_qc_status" in source
           assert "character_identity_human_review_required" in source
+          assert "character_identity_evidence_valid" in source
+          assert "len(identity.get(\"samples\",[]))==18" in source
           assert "continuity_frame_human_review_required" in source
           assert "continuity_frame_qc_status" in source
           assert "continuity_frame_qc_warnings" in source
