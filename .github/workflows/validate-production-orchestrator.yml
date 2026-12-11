@@ -46,6 +46,9 @@ jobs:
           assert "Persist provenance alongside every durable shot checkpoint" in source
           assert "safe_extract_checkpoint" in source
           assert "restored_scheduler_records" in source
+          assert "camera_blocking = {" in source
+          assert "Do not repeat the previous shot's framing" in source
+          assert "Never use a face-only portrait" in source
           assert 'prior_record["continuity_input"]="restored checkpoint"' not in source
           assert source.index("generation_records=list(prior_report.get") < source.index("if needs_generation:")
           record_append = source.index("generation_records.append(")
