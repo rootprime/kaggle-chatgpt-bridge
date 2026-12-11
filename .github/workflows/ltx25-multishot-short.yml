@@ -779,6 +779,14 @@ jobs:
                   generation_records[-1]["worker_id"]=selected_worker.worker_id
                   generation_records[-1]["allocation_id"]=selected_worker.allocation_id
                   generation_records[-1]["allocation_group"]=selected_worker.allocation_group
+              print(f"Shot {idx} generated and chained.",flush=True)
+              completed.append(idx)
+              new_generated += 1
+              # Persist the artifact files and provider/model/prompt provenance
+              # before marking the scheduler checkpoint complete. If the runner
+              # stops between these writes, the next run can rebuild scheduler
+              # state from the validated files and production report.
+              save_recovery_state("RUNNING")
               if selected_worker is not None:
                   scheduler.checkpoint_shot(
                       scheduler_state,scheduler_state_path,idx,
@@ -786,10 +794,6 @@ jobs:
                        "continuity_input":shot_input_frame,"continuity_output":str(next_ref)},
                       selected_worker
                   )
-              print(f"Shot {idx} generated and chained.",flush=True)
-              completed.append(idx)
-              new_generated += 1
-              save_recovery_state("RUNNING")
               # Continue through the remaining scenes in this run; the quota guard
               # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
