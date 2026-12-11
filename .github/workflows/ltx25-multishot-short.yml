@@ -39,6 +39,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      LTX_WORKER_REGISTRY_JSON: ${{ secrets.LTX_WORKER_REGISTRY_JSON }}
+      LTX_TEAM_TOKEN_1: ${{ secrets.LTX_TEAM_TOKEN_1 }}
+      LTX_TEAM_TOKEN_2: ${{ secrets.LTX_TEAM_TOKEN_2 }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       CURRENT_RUN_ID: ${{ github.run_id }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -339,8 +342,8 @@ jobs:
           from pathlib import Path
           import requests, base64, numpy as np
           from PIL import Image
-          from gradio_client import Client, handle_file
-          from gradio_client.exceptions import AppError
+          from scripts.shot_scheduler import JobState, ShotScheduler, load_worker_registry
+          from scripts.ltx25_gradio_adapter import LTX25GradioAdapter
 
           import re
           raw_topic=os.environ.get("TOPIC","").strip()
@@ -585,29 +588,62 @@ jobs:
               (shots/f"shot_{idx}.mp4").is_file() and (shots/f"shot_{idx}_last_frame.png").is_file()
               for idx in range(1,len(scenes)+1)
           )
-          hf_token=os.environ.get("HF_TOKEN") or None
+          scheduler=None
+          scheduler_state=None
+          scheduler_state_path=out/"shot_scheduler_state.json"
           if needs_generation:
-              if not hf_token:
-                  raise SystemExit("HF_TOKEN Actions secret is missing. Add a Hugging Face user access token; refusing anonymous ZeroGPU generation.")
-              # Query account-level ZeroGPU quota before spending GPU time.
-              try:
-                  from huggingface_hub import get_zero_gpu_quota
-                  quota=get_zero_gpu_quota(token=hf_token)
-                  resets=quota.resets_at.isoformat() if quota.resets_at else "not scheduled"
-                  print(f"Hugging Face ZeroGPU quota: {quota.remaining:.0f}/{quota.base:.0f} GPU-seconds remaining; resets_at={resets}; overquota_used={quota.overquota_used}.",flush=True)
-                  if quota.remaining <= 0:
-                      raise SystemExit(f"Hugging Face account ZeroGPU quota is exhausted; reset time: {resets}. Preserving checkpoints and stopping before generation.")
-              except SystemExit:
-                  raise
-              except Exception as exc:
-                  message=str(exc)
-                  if any(code in message for code in ("401","403","billing","read-billing","permission")):
-                      raise SystemExit("HF_TOKEN is valid only if it has billing-usage read permission for the ZeroGPU quota endpoint. Update the token's fine-grained permissions (Billing > Read billing usage and payment method status), then rerun. Details: "+message[:500])
-                  raise SystemExit("Could not verify Hugging Face ZeroGPU quota; refusing to spend GPU time without a successful preflight. "+message[:500])
+              registry_json=os.environ.get("LTX_WORKER_REGISTRY_JSON","").strip()
+              if registry_json:
+                  try:
+                      registry_payload=json.loads(registry_json)
+                  except json.JSONDecodeError as exc:
+                      raise SystemExit("LTX_WORKER_REGISTRY_JSON is not valid JSON: "+str(exc))
+              else:
+                  if not os.environ.get("HF_TOKEN"):
+                      raise SystemExit("No worker registry or HF_TOKEN is configured; refusing unauthenticated ZeroGPU generation.")
+                  registry_payload={
+                      "schema_version":1,
+                      "workers":[{
+                          "worker_id":"hf-personal-default",
+                          "provider":"huggingface",
+                          "allocation_id":"hf-personal-default",
+                          "allocation_group":"personal",
+                          "authorization_basis":"personal_free_account",
+                          "credential_env":"HF_TOKEN"
+                      }]
+                  }
+              registry_path=out/"worker_registry.json"
+              registry_path.write_text(json.dumps(registry_payload,indent=2),encoding="utf-8")
+              workers=load_worker_registry(registry_path)
+              unsupported=[w.provider for w in workers if w.provider.casefold() not in ("huggingface","hf")]
+              if unsupported:
+                  raise SystemExit("This production adapter currently supports Hugging Face LTX workers only; unsupported providers: "+", ".join(sorted(set(unsupported))))
+              adapters={w.worker_id:LTX25GradioAdapter(height=512,width=768,duration_seconds=4.0) for w in workers}
+              scheduler=ShotScheduler(workers,adapters,transient_retries=1)
+              if scheduler_state_path.exists():
+                  scheduler_state=JobState.load(scheduler_state_path)
+                  if scheduler_state.topic.casefold()!=topic.casefold() or scheduler_state.total_shots!=len(scenes):
+                      raise RuntimeError("Saved scheduler state belongs to another topic or shot count.")
+              else:
+                  scheduler_state=JobState(
+                      job_id=hashlib.sha256(topic.encode("utf-8")).hexdigest()[:20],
+                      topic=topic,total_shots=len(scenes)
+                  )
+              # Quota exclusions last for one workflow attempt; completed shot
+              # checkpoints persist and each retry rechecks provider quota.
+              scheduler_state.unavailable_workers=[]
+              scheduler_state.completed_shots=sorted(set(scheduler_state.completed_shots+completed))
+              for idx in completed:
+                  if not any(int(row.get("shot",-1))==idx for row in scheduler_state.shot_records):
+                      scheduler_state.shot_records.append({
+                          "shot":idx,"artifact":str(shots/f"shot_{idx}.mp4"),
+                          "restored_checkpoint":True
+                      })
+              scheduler_state.save(scheduler_state_path)
+              print(f"Scheduler initialized with {len(workers)} configured allocation(s); credentials remain in environment secrets.",flush=True)
           else:
-              print("All six topic-matched shots are already present; skipping ZeroGPU quota preflight because no GPU generation is needed.",flush=True)
-          client=None
-          print("LTX-2.5 client will connect lazily on the first shot; a connection failure will use the free local fallback.",flush=True)
+              print("All six topic-matched shots are already present; no worker allocation or GPU quota check is needed.",flush=True)
+          print("LTX-2.5 generation will be dispatched through the resumable shot scheduler.",flush=True)
           previous=ref_path
           prior_report_path=out/"production_report.json"
           prior_report=json.loads(prior_report_path.read_text(encoding="utf-8")) if prior_report_path.exists() else {}
@@ -666,6 +702,8 @@ jobs:
                   prior_record["continuity_input"]="restored checkpoint"
                   print(f"Keeping completed checkpoint shot {idx}; no regeneration.",flush=True)
                   continue
+              shot_input_frame=str(previous)
+              selected_worker=None
               motion=(f"One continuous animated anime feature-film shot, no cuts. {character} "
                 f"Shot direction: {visual} The story topic is {topic}. "
                 "Preserve the exact same illustrated face, hair, facial hair, age and dark navy three-piece suit from the input image. "
@@ -681,57 +719,29 @@ jobs:
                   result=generate_local_fallback_shot(motion,previous,idx)
                   shot_provider="Local FFmpeg motion-graphic fallback"
               else:
-                  for attempt in range(1,3):
-                      try:
-                          if client is None:
-                              client=Client("Lightricks/LTX-2.5",token=hf_token,httpx_kwargs={"timeout":1200})
-                          job=client.submit(motion,handle_file(str(previous)),512,768,4.0,42+idx,"conv",False,False,False,api_name="/run")
-                          result=job.result()
-                          break
-                      except Exception as exc:
-                          message=str(exc)
-                          lowered=message.casefold()
-                          quota_error=any(token in lowered for token in ("zerogpu","runs limit","quota","429","rate limit"))
-                          transient_error=quota_error or any(token in lowered for token in (
-                              "timeout","timed out","connection","temporarily","unavailable","502","503","504","gateway"
-                          ))
-                          if not transient_error:
-                              save_recovery_state("FAILED",blocked_at_shot=idx,error=message)
-                              raise
-                          provider_retry_count += 1
-                          if attempt<2 and not quota_error:
-                              print(f"LTX transient failure on shot {idx}, attempt {attempt}/2: {message[:300]}. Retrying once in 20 seconds.",flush=True)
-                              time.sleep(20)
-                              continue
-                          reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
-                          from datetime import datetime, timedelta, timezone
-                          retry_minutes=360 if quota_error else 30
-                          # Respect the provider's explicit cooldown instead of assuming six hours.
-                          wait_match=re.search(r"try again in\s+(?:(\d+):)?(\d{1,2}):(\d{2})",message,flags=re.I)
-                          if quota_error and wait_match:
-                              wait_hours=int(wait_match.group(1) or 0)
-                              wait_minutes=int(wait_match.group(2))
-                              wait_seconds=int(wait_match.group(3))
-                              retry_after=datetime.now(timezone.utc)+timedelta(hours=wait_hours,minutes=wait_minutes,seconds=wait_seconds)+timedelta(minutes=5)
-                          else:
-                              retry_after=datetime.now(timezone.utc)+timedelta(minutes=retry_minutes)
-                          retry_after_text=retry_after.isoformat()
-                          save_recovery_state("WAITING_FOR_QUOTA",blocked_at_shot=idx,error=message)
-                          wait_report={
-                              "status":"WAITING_FOR_QUOTA","topic":topic,
-                              "retry_after_utc":retry_after_text,"blocked_at_shot":idx,
-                              "completed_shots":sorted(set(completed)),
-                              "shots_generated":len(generation_records),
-                              "shot_records":generation_records,
-                              "reason":reason,
-                              "error":message[:1200],"human_review_required":True,
-                              "publication_approval":False,
-                              "note":"No text-card fallback is permitted for cinematic production; completed shot checkpoints are preserved."
-                          }
-                          (out/"production_report.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
-                          (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
-                          print(f"LTX {reason}; preserving {len(completed)}/6 shots and deferring the run until {retry_after_text}.",flush=True)
-                          raise RuntimeError(f"LTX provider {reason}; no static-card fallback is allowed. Checkpoint preserved; retry after {retry_after_text}.")
+                  if scheduler is None or scheduler_state is None:
+                      raise RuntimeError("Shot scheduler was not initialized for a missing LTX shot.")
+                  dispatched=scheduler.generate_one(
+                      scheduler_state,scheduler_state_path,idx,motion,str(previous)
+                  )
+                  if dispatched is None:
+                      message=scheduler_state.last_error or "No eligible authorized worker remains."
+                      save_recovery_state("WAITING_FOR_ELIGIBLE_WORKER",blocked_at_shot=idx,error=message)
+                      wait_report={
+                          "status":"WAITING_FOR_ELIGIBLE_WORKER","topic":topic,
+                          "blocked_at_shot":idx,"completed_shots":sorted(set(completed)),
+                          "shots_generated":len(generation_records),"shot_records":generation_records,
+                          "unavailable_workers":scheduler_state.unavailable_workers,
+                          "worker_history":scheduler_state.worker_history,
+                          "reason":"All configured allocations are exhausted, unavailable, or lack credentials.",
+                          "error":message,"human_review_required":True,"publication_approval":False,
+                          "note":"Completed shot files and scheduler state are preserved. A new authorized allocation or quota reset is required before resuming."
+                      }
+                      (out/"production_report.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                      (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                      raise RuntimeError("No eligible authorized LTX worker remains; checkpoint preserved.")
+                  raw_result,selected_worker=dispatched
+                  result=(raw_result["video_path"],None,raw_result.get("seed"),None)
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
               if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
@@ -770,7 +780,14 @@ jobs:
               generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_provider,
                 "prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),"license_review_status":"UNVERIFIED",
                 "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
-                "audio_codec":a["codec_name"],"continuity_input":str(previous)})
+                "audio_codec":a["codec_name"],"continuity_input":shot_input_frame})
+              if selected_worker is not None:
+                  scheduler.checkpoint_shot(
+                      scheduler_state,scheduler_state_path,idx,
+                      {"artifact":str(normalized),"prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),
+                       "continuity_input":shot_input_frame,"continuity_output":str(next_ref)},
+                      selected_worker
+                  )
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
@@ -898,6 +915,8 @@ jobs:
             output/asset_generation_metadata.json
             output/asset_provenance.json
             output/recovery_state.json
+            output/shot_scheduler_state.json
+            output/worker_registry.json
             output/evaluation_history.jsonl
             output/evaluation_record.json
             output/improvement_candidates.json
