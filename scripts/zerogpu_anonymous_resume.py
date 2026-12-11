@@ -324,7 +324,7 @@ def assemble(report: dict) -> None:
     )
     narration = OUT / "narration.mp3"
     tts = subprocess.run([
-        "edge-tts", "--voice", "en-US-GuyNeural", "--rate", "+5%",
+        "edge-tts", "--voice", "en-US-GuyNeural", "--rate", "-5%",
         "--text", narration_text, "--write-media", str(narration),
     ], text=True, capture_output=True, check=False, timeout=180)
     if tts.returncode != 0 or not narration.is_file() or narration.stat().st_size < 10000:
