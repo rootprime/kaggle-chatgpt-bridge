@@ -85,7 +85,7 @@ jobs:
           from scripts.checkpoint_recovery import (
               normalize_topic, contiguous_shot_count,
               has_complete_shot_provenance, select_best_checkpoint,
-              safe_extract_checkpoint,
+              safe_extract_checkpoint, restored_scheduler_records,
           )
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
           requested=normalize_topic(os.environ.get("TOPIC",""))
@@ -561,6 +561,9 @@ jobs:
               return str(target)
 
 
+          prior_report_path=out/"production_report.json"
+          prior_report=json.loads(prior_report_path.read_text(encoding="utf-8")) if prior_report_path.exists() else {}
+          generation_records=list(prior_report.get("shot_records", []))
           completed=[]
           for i in range(1,len(scenes)+1):
               mp4=shots/f"shot_{i}.mp4"
@@ -617,21 +620,18 @@ jobs:
               # checkpoints persist and each retry rechecks provider quota.
               scheduler_state.unavailable_workers=[]
               scheduler_state.completed_shots=sorted(set(scheduler_state.completed_shots+completed))
-              for idx in completed:
-                  if not any(int(row.get("shot",-1))==idx for row in scheduler_state.shot_records):
-                      scheduler_state.shot_records.append({
-                          "shot":idx,"artifact":str(shots/f"shot_{idx}.mp4"),
-                          "restored_checkpoint":True
-                      })
+              restored_rows=restored_scheduler_records(generation_records,completed,shots)
+              existing_scheduler_shots={int(row.get("shot",-1)) for row in scheduler_state.shot_records}
+              scheduler_state.shot_records.extend(
+                  row for row in restored_rows
+                  if int(row["shot"]) not in existing_scheduler_shots
+              )
               scheduler_state.save(scheduler_state_path)
               print(f"Scheduler initialized with {len(workers)} configured allocation(s); credentials remain in environment secrets.",flush=True)
           else:
               print("All six topic-matched shots are already present; no worker allocation or GPU quota check is needed.",flush=True)
           print("LTX-2.5 generation will be dispatched through the resumable shot scheduler.",flush=True)
           previous=ref_path
-          prior_report_path=out/"production_report.json"
-          prior_report=json.loads(prior_report_path.read_text(encoding="utf-8")) if prior_report_path.exists() else {}
-          generation_records=list(prior_report.get("shot_records", []))
           start=time.time()
           new_generated=0
           use_local_fallback=False
@@ -693,7 +693,8 @@ jobs:
                   prior_record["duration_seconds"]=float(probe["format"]["duration"])
                   prior_record["video_codec"]=v["codec_name"]
                   prior_record["audio_codec"]=a["codec_name"]
-                  prior_record["continuity_input"]="restored checkpoint"
+                  # Preserve the original recorded input path; do not replace
+                  # historical continuity provenance with a generic restore label.
                   print(f"Keeping completed checkpoint shot {idx}; no regeneration.",flush=True)
                   continue
               shot_input_frame=str(previous)
