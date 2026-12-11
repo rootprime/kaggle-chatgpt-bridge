@@ -38,7 +38,8 @@ jobs:
           assert "visual_preview.mp4" in source
           assert "WAITING_FOR_APPROVED_NARRATION" in source
           assert "narration_request.json" in source
-          assert "get_zero_gpu_quota" in source and "needs_generation=" in source
+          assert "ShotScheduler" in source and "scheduler.generate_one" in source and "scheduler.checkpoint_shot" in source
+          assert "needs_generation=" in source and "LTX_WORKER_REGISTRY_JSON" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
           assert "preserving shot provenance" in source
           assert ("edge" + "-tts") not in source and ("edge" + "_tts") not in source
