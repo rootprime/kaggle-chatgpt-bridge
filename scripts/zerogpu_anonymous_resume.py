@@ -355,12 +355,11 @@ def assemble(report: dict) -> None:
         raise RuntimeError(f"Unexpected assembled video duration: {duration:.3f}s")
 
     narration_text = (
-        "AI agents are changing how businesses get work done. "
-        "Start with one repetitive, expensive task. Connect the right tools, "
-        "set clear permissions, and verify every result. Then sell the outcome: "
-        "faster research, smoother operations, or better customer support. "
-        "Build trust first. Scale only when the workflow works. "
-        "That is how you create real value with AI agents."
+        "AI agents can automate repetitive business work. "
+        "Pick one costly task, connect the right tools, set clear permissions, "
+        "and verify every result. Offer faster research, customer support, "
+        "or smoother operations. Businesses pay for useful outcomes, not AI hype. "
+        "Prove the value with real results, then scale the service."
     )
     narration = OUT / "narration.mp3"
     subtitles = OUT / "narration.srt"
