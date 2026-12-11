@@ -144,10 +144,10 @@ def probe_video(path: Path) -> dict:
 
 def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dict:
     """Scale Edge TTS sentence-boundary subtitles to match the tempo-adjusted narration."""
-    content = path.read_text("utf-8-sig").replace("\\r\\n", "\\n").strip()
+    content = path.read_text("utf-8-sig").replace("\r\n", "\n").strip()
     timestamp = re.compile(
-        r"(?m)^(\\d{2}:\\d{2}:\\d{2}),(\\d{3}) --> "
-        r"(\\d{2}:\\d{2}:\\d{2}),(\\d{3})$"
+        r"(?m)^(\d{2}:\d{2}:\d{2}),(\d{3}) --> "
+        r"(\d{2}:\d{2}:\d{2}),(\d{3})$"
     )
 
     def to_seconds(h: str, m: str, sec: str, ms: str) -> float:
@@ -163,7 +163,7 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
 
     matches = list(timestamp.finditer(content))
     if not matches:
-        raise RuntimeError("Edge TTS did not produce valid SRT word-boundary timestamps.")
+        raise RuntimeError("Edge TTS did not produce valid SRT timestamps.")
     for match in reversed(matches):
         start = to_seconds(*match.group(1, 2, 3, 4)) / tempo
         end = to_seconds(*match.group(5, 6, 7, 8)) / tempo
@@ -171,7 +171,7 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
             raise RuntimeError("Invalid or zero-length subtitle cue.")
         replacement = f"{to_stamp(start)} --> {to_stamp(end)}"
         content = content[:match.start()] + replacement + content[match.end():]
-    path.write_text(content + "\\n", encoding="utf-8")
+    path.write_text(content + "\n", encoding="utf-8")
     if content.count("-->") != len(matches):
         raise RuntimeError("Subtitle timestamp validation failed.")
     last_end = to_seconds(*matches[-1].group(5, 6, 7, 8)) / tempo
@@ -180,7 +180,6 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
             f"Subtitle timing exceeds final video: {last_end:.2f}s > {video_duration:.2f}s"
         )
     return {"cue_count": len(matches), "last_cue_end_seconds": round(last_end, 3)}
-
 
 def make_prompt(shot: int) -> str:
     common = (
