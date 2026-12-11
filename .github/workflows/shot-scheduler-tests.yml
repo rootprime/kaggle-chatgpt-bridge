@@ -6,6 +6,8 @@ on:
       - "scripts/shot_scheduler.py"
       - "scripts/ltx25_gradio_adapter.py"
       - "tests/test_shot_scheduler.py"
+      - "scripts/checkpoint_recovery.py"
+      - "tests/test_checkpoint_recovery.py"
       - "tests/test_ltx25_gradio_adapter.py"
       - ".github/workflows/shot-scheduler-tests.yml"
   push:
@@ -30,8 +32,10 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile scheduler and LTX adapter
-        run: python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py
+        run: python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py scripts/checkpoint_recovery.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py tests/test_checkpoint_recovery.py
       - name: Run scheduler tests
         run: python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+      - name: Run checkpoint recovery tests
+        run: python -m unittest discover -s tests -p "test_checkpoint_recovery.py" -v
       - name: Run LTX adapter tests
         run: python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
