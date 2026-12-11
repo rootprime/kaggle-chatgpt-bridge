@@ -76,7 +76,7 @@ def load_worker_registry(path: str | Path) -> list[WorkerAllocation]:
 
 
 class WorkerAdapter(Protocol):
-    def check_quota(self) -> float:
+    def check_quota(self, credential: str) -> float:
         """Return usable quota in provider-defined units; raise on unknown state."""
 
     def generate(self, shot_number: int, prompt: str, continuity_frame: str,
@@ -162,7 +162,7 @@ class ShotScheduler:
                 selected: WorkerAllocation | None = None
                 for worker in candidates:
                     try:
-                        remaining = self.adapters[worker.worker_id].check_quota()
+                        remaining = self.adapters[worker.worker_id].check_quota(self.credentials[worker.credential_env])
                     except Exception as exc:
                         state.worker_history.append({
                             "worker_id": worker.worker_id, "shot": shot,
