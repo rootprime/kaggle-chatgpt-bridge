@@ -150,8 +150,9 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
         r"(\d{2}:\d{2}:\d{2}),(\d{3})$"
     )
 
-    def to_seconds(h: str, m: str, sec: str, ms: str) -> float:
-        return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
+    def to_seconds(clock: str, ms: str) -> float:
+        hours, minutes, seconds = (int(part) for part in clock.split(":"))
+        return hours * 3600 + minutes * 60 + seconds + int(ms) / 1000
 
     def to_stamp(value: float) -> str:
         value = max(0.0, min(video_duration, value))
@@ -165,8 +166,8 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
     if not matches:
         raise RuntimeError("Edge TTS did not produce valid SRT timestamps.")
     for match in reversed(matches):
-        start = to_seconds(*match.group(1, 2, 3, 4)) / tempo
-        end = to_seconds(*match.group(5, 6, 7, 8)) / tempo
+        start = to_seconds(match.group(1), match.group(2)) / tempo
+        end = to_seconds(match.group(3), match.group(4)) / tempo
         if end <= start:
             raise RuntimeError("Invalid or zero-length subtitle cue.")
         replacement = f"{to_stamp(start)} --> {to_stamp(end)}"
@@ -174,7 +175,7 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
     path.write_text(content + "\n", encoding="utf-8")
     if content.count("-->") != len(matches):
         raise RuntimeError("Subtitle timestamp validation failed.")
-    last_end = to_seconds(*matches[-1].group(5, 6, 7, 8)) / tempo
+    last_end = to_seconds(matches[-1].group(3), matches[-1].group(4)) / tempo
     if last_end > video_duration + 0.25:
         raise RuntimeError(
             f"Subtitle timing exceeds final video: {last_end:.2f}s > {video_duration:.2f}s"
@@ -393,9 +394,9 @@ def assemble(report: dict) -> None:
     final = OUT / "zerogpu_anonymous_six_shot_final.mp4"
     subtitle_filter = (
         "subtitles=filename='output/narration.srt':"
-        "force_style='FontName=DejaVu Sans,FontSize=18,Bold=1,"
+        "force_style='FontName=DejaVu Sans,FontSize=11,Bold=1,"
         "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-        "BorderStyle=1,Outline=2,Shadow=0,Alignment=2,MarginV=58'"
+        "BorderStyle=1,Outline=1.5,Shadow=0,Alignment=2,MarginV=48'"
     )
     run([
         "ffmpeg", "-y", "-i", str(silent_final), "-i", str(narration),
