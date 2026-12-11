@@ -703,7 +703,7 @@ jobs:
               a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
               if (v["width"],v["height"])!=(480,854): raise RuntimeError(f"Shot {idx} dimensions invalid: {v}")
               if not a:
-                  # Local motion-graphic fallback has no source audio; add a silent AAC bed
+                  # A provider may return a silent shot; add an AAC bed for uniform stream layout.
                   # so the common final mix can keep a continuous audio stream.
                   silent=shots/f"shot_{idx}_silent_audio.mp4"
                   subprocess.run(["ffmpeg","-y","-i",str(normalized),"-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100",
@@ -714,7 +714,7 @@ jobs:
                   probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json",str(normalized)],text=True))
                   v=next(s for s in probe["streams"] if s["codec_type"]=="video")
                   a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
-              if not a: raise RuntimeError(f"Shot {idx} lacks an audio stream after fallback handling.")
+              if not a: raise RuntimeError(f"Shot {idx} lacks an audio stream after silent-audio repair.")
               # Extract the final frame to condition the next shot: continuity bridge.
               next_ref=shots/f"shot_{idx}_last_frame.png"
               subprocess.run(["ffmpeg","-y","-sseof","-0.08","-i",str(normalized),"-frames:v","1",str(next_ref)],
@@ -768,7 +768,7 @@ jobs:
             "status":"WAITING_FOR_APPROVED_HUMAN_PERFORMANCE",
             "requirements":{"source":"human performance containing the approved script; the user's own voice may be used directly without conversion",
               "consent":"explicit authorization for use of the source recording; any voice conversion, third-party target voice, and publication require separate explicit authorization",
-              "direct_recording_supported":True,"voice_conversion_optional":False,
+              "direct_recording_supported":True,"voice_conversion_optional":True,
               "tts_permitted":False,"synthetic_or_unconsented_voice_permitted":False},
             "note":"Narration brief only. No synthesized or unapproved voice is generated or muxed. A voice sample is not accepted as narration unless its spoken content matches the approved script."
           }
