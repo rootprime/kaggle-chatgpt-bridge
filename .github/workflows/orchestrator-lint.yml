@@ -145,6 +145,7 @@ jobs:
           assert '"status":"WAITING_FOR_ELIGIBLE_WORKER"' in production_text
           assert '"quota_wait.json"' in production_text
           assert "scheduler.generate_one" in production_text and "scheduler.checkpoint_shot" in production_text
+          assert "LTX25GradioAdapter(height=768,width=512,duration_seconds=4.0)" in production_text, "LTX shots must be generated in portrait orientation before vertical normalization"
           assert "The right choice depends on context" in production_text
           assert "FORCE_REGENERATE" in production_text
           assert "if not force_regenerate" in production_text
