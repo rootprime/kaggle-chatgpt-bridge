@@ -61,7 +61,7 @@ class LTXAdapterTests(unittest.TestCase):
         args, kwargs = client.calls[0]
         self.assertEqual(args[:5], (
             "animate the founder", "FILE:/tmp/shot_2_last_frame.png",
-            512, 768, 4.0,
+            768, 512, 4.0,
         ))
         self.assertEqual(kwargs, {"api_name": "/run"})
         self.assertEqual(captured["client"][0], "Lightricks/LTX-2.5")
@@ -84,6 +84,11 @@ class LTXAdapterTests(unittest.TestCase):
         )
         with self.assertRaises(TransientProviderError):
             adapter.generate(1, "prompt", "frame.png", "token")
+
+    def test_vertical_production_dimensions_are_portrait(self):
+        adapter = LTX25GradioAdapter(height=768, width=512)
+        self.assertGreater(adapter.height, adapter.width)
+        self.assertEqual((adapter.height, adapter.width), (768, 512))
 
     def test_invalid_dimensions_are_rejected(self):
         with self.assertRaises(ValueError):
