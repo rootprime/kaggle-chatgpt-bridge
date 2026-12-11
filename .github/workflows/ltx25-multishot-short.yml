@@ -82,16 +82,12 @@ jobs:
           mkdir -p output
           python - <<'PY'
           import os, requests, zipfile, io, json
+          from scripts.checkpoint_recovery import (
+              normalize_topic, contiguous_shot_count,
+              has_complete_shot_provenance, select_best_checkpoint,
+              safe_extract_checkpoint,
+          )
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
-          import re
-          def normalize_topic(value):
-              # Older checkpoints wrote a literal backslash-n before the real newline.
-              value=(value or "").replace("\\n"," ").strip()
-              prefix="[LTX25 MULTISHOT]"
-              if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
-              if value.startswith("RUN_LTX25:"): value=value[len("RUN_LTX25:"):].strip()
-              value=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)|launch\s+production|extended\s+queue\s+attempt|research-grounded\s+six-shot\s+production).*$",value,flags=re.I,maxsplit=1)[0]
-              return " ".join(value.split())[:400]
           requested=normalize_topic(os.environ.get("TOPIC",""))
           force_regenerate=os.environ.get("FORCE_REGENERATE","false").lower()=="true"
           if force_regenerate:
@@ -122,12 +118,7 @@ jobs:
                           checkpoint_topic=z.read(topic_member).decode("utf-8").strip()
                           checkpoint_identity=normalize_topic(checkpoint_topic)
                           if requested and checkpoint_identity.casefold()!=requested.casefold(): continue
-                          shot_count=0
-                          for idx in range(1,7):
-                              if any(n.endswith(f"shots/shot_{idx}.mp4") for n in names) and any(n.endswith(f"shots/shot_{idx}_last_frame.png") for n in names):
-                                  shot_count=idx
-                              else:
-                                  break
+                          shot_count=contiguous_shot_count(names,6)
                           created=run.get("created_at","")
                           evaluation_member=next((n for n in names if n.endswith("evaluation_history.jsonl")),None)
                           if evaluation_member and created>=latest_evaluation_time:
@@ -142,15 +133,7 @@ jobs:
                               latest_aux=(archive,report,checkpoint_topic)
                               latest_aux_time=created
                           if not force_regenerate:
-                              shot_records = report.get("shot_records", []) if isinstance(report, dict) else []
-                              records_by_shot = {int(item["shot"]): item for item in shot_records if isinstance(item, dict) and str(item.get("shot", "")).isdigit()}
-                              metadata_complete = all(
-                                  idx in records_by_shot
-                                  and records_by_shot[idx].get("provider") not in (None, "", "UNKNOWN", "UNKNOWN_RESTORED_CHECKPOINT")
-                                  and records_by_shot[idx].get("model") not in (None, "", "UNKNOWN")
-                                  and records_by_shot[idx].get("prompt_sha256")
-                                  for idx in range(1, shot_count + 1)
-                              )
+                              metadata_complete=has_complete_shot_provenance(report,shot_count)
                               if shot_count and not metadata_complete:
                                   print(f"Rejecting checkpoint {art.get('id')}: existing shots lack provider/model/prompt provenance; regenerate instead of relabeling unknown assets.")
                                   continue
@@ -158,9 +141,9 @@ jobs:
                   except zipfile.BadZipFile:
                       print(f"Skipping unreadable checkpoint artifact {art.get('id')}.")
           if candidates:
-              best=max(candidates,key=lambda item:(item[0],item[1],item[2]))
+              best=select_best_checkpoint(candidates)
               shot_count,created,size,archive,checkpoint_topic,report,artifact_id,run_id=best
-              with zipfile.ZipFile(io.BytesIO(archive)) as z: z.extractall("output")
+              with zipfile.ZipFile(io.BytesIO(archive)) as z: safe_extract_checkpoint(z,"output")
               # Purge legacy synthesized narration and any old muxed render from restored artifacts.
               for legacy_name in ("voice.mp3", "original_score.wav", "final_short.mp4", "final_short_uncaptioned.mp4"):
                   legacy_path=os.path.join("output", legacy_name)
