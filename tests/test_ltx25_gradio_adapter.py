@@ -54,6 +54,8 @@ class LTXAdapterTests(unittest.TestCase):
         adapter = LTX25GradioAdapter(
             client_factory=factory,
             handle_file_fn=lambda path: "FILE:" + path,
+            height=768,
+            width=512,
         )
         result = adapter.generate(3, "animate the founder", "/tmp/shot_2_last_frame.png", "token")
         self.assertEqual(result["video_path"], "/tmp/shot.mp4")
@@ -61,7 +63,7 @@ class LTXAdapterTests(unittest.TestCase):
         args, kwargs = client.calls[0]
         self.assertEqual(args[:5], (
             "animate the founder", "FILE:/tmp/shot_2_last_frame.png",
-            512, 768, 4.0,
+            768, 512, 4.0,
         ))
         self.assertEqual(kwargs, {"api_name": "/run"})
         self.assertEqual(captured["client"][0], "Lightricks/LTX-2.5")
