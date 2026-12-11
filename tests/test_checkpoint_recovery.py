@@ -141,5 +141,67 @@ class CheckpointRecoveryTests(unittest.TestCase):
             )
 
 
+    def test_legacy_complete_six_shot_artifact_without_scheduler_state_is_reusable(self):
+        # Mirrors the layout of the real run-243 artifact: ZIP members are rooted
+        # at shots/, topic.txt and production_report.json, not output/.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive_path = root / "legacy-full-checkpoint.zip"
+            report = {
+                "status": "WAITING_FOR_APPROVED_NARRATION",
+                "topic": "Earn using AI agents in 2027",
+                "shots_generated": 6,
+                "publication_approval": False,
+                "shot_records": [
+                    {
+                        "shot": n,
+                        "provider": "Lightricks/LTX-2.5",
+                        "model": "Lightricks/LTX-2.5",
+                        "prompt_sha256": f"prompt-{n}",
+                    }
+                    for n in range(1, 7)
+                ],
+            }
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("topic.txt", "Earn using AI agents in 2027\\n")
+                archive.writestr("production_report.json",
+                                 __import__("json").dumps(report))
+                archive.writestr("visual_preview.mp4", b"preview")
+                for n in range(1, 7):
+                    archive.writestr(f"shots/shot_{n}.mp4", f"video-{n}".encode())
+                    archive.writestr(
+                        f"shots/shot_{n}_last_frame.png", f"frame-{n}".encode()
+                    )
+
+            with zipfile.ZipFile(archive_path) as archive:
+                names = set(archive.namelist())
+                restored_report = __import__("json").loads(
+                    archive.read("production_report.json")
+                )
+                shot_count = contiguous_shot_count(names, 6)
+                self.assertEqual(shot_count, 6)
+                self.assertTrue(has_complete_shot_provenance(restored_report, 6))
+                self.assertNotIn("shot_scheduler_state.json", names)
+                self.assertNotIn("worker_registry.json", names)
+
+                destination = root / "output"
+                safe_extract_checkpoint(archive, destination)
+
+            shots = destination / "shots"
+            self.assertTrue(all(
+                (shots / f"shot_{n}.mp4").is_file()
+                and (shots / f"shot_{n}_last_frame.png").is_file()
+                for n in range(1, 7)
+            ))
+            needs_generation = not all(
+                (shots / f"shot_{n}.mp4").is_file()
+                and (shots / f"shot_{n}_last_frame.png").is_file()
+                for n in range(1, 7)
+            )
+            self.assertFalse(needs_generation)
+            self.assertEqual(restored_report["status"], "WAITING_FOR_APPROVED_NARRATION")
+            self.assertFalse(restored_report["publication_approval"])
+
+
 if __name__ == "__main__":
     unittest.main()
