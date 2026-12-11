@@ -14,7 +14,7 @@ class VisualCompositionQCTests(unittest.TestCase):
     def test_repeated_closeup_proxy_is_flagged(self):
         edge = [1.0] + [0.0] * 15
         report = analyze([
-            metric(0.71, edge), metric(0.73, edge),
+            metric(0.71, edge), metric(0.70, edge),
             metric(0.19, edge), metric(0.18, edge),
             metric(0.17, edge), metric(0.16, edge),
         ])
