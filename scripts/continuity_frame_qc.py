@@ -90,7 +90,7 @@ def main() -> int:
     report["created_at_utc"] = datetime.now(timezone.utc).isoformat()
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: report[key] for key in ("status", "pair_count", "warnings")}, indent=2))
     return 0
 
