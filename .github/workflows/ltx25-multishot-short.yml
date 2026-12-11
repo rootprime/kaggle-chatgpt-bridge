@@ -653,6 +653,22 @@ jobs:
               temporary=recovery_path.with_suffix(".json.tmp")
               temporary.write_text(json.dumps(state,indent=2),encoding="utf-8")
               os.replace(temporary,recovery_path)
+              # Persist provenance alongside every durable shot checkpoint, not
+              # only when the workflow reaches its final report or quota branch.
+              report=dict(prior_report)
+              report.update({
+                "status":status,"topic":topic,
+                "shots_generated":len(generation_records),
+                "completed_shots":sorted(set(completed)),
+                "shot_records":generation_records,
+                "blocked_at_shot":blocked_at_shot,
+                "error":(error or "")[:1200],
+                "human_review_required":True,
+                "publication_approval":False,
+              })
+              report_tmp=out/"production_report.json.tmp"
+              report_tmp.write_text(json.dumps(report,indent=2),encoding="utf-8")
+              os.replace(report_tmp,out/"production_report.json")
           save_recovery_state("RUNNING")
 
           for idx,(beat,visual) in enumerate(scenes,1):
