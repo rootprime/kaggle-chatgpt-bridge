@@ -180,13 +180,48 @@ def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dic
         raise RuntimeError(
             f"Subtitle timing exceeds final video: {last_end:.2f}s > {video_duration:.2f}s"
         )
-    return {"cue_count": len(matches), "last_cue_end_seconds": round(last_end, 3)}
+    cue_intervals = []
+    for match in matches:
+        start = to_seconds(match.group(1), match.group(2)) / tempo
+        end = to_seconds(match.group(3), match.group(4)) / tempo
+        cue_intervals.append((round(start, 3), round(min(end, video_duration), 3)))
+    return {
+        "cue_count": len(matches),
+        "last_cue_end_seconds": round(last_end, 3),
+        "cue_intervals": cue_intervals,
+    }
+
+
+def make_story_beat_filters(cue_intervals: list[tuple[float, float]]) -> str:
+    """Add concise chapter labels timed to the narration's sentence cues."""
+    labels = [
+        "01  FIND THE TASK",
+        "02  CONNECT THE TOOLS",
+        "03  VERIFY THE WORK",
+        "04  SELL THE OUTCOME",
+        "05  PROVE  THEN SCALE",
+    ]
+    if len(cue_intervals) != len(labels):
+        raise RuntimeError(
+            f"Expected {len(labels)} narration cues for story labels; got {len(cue_intervals)}"
+        )
+    filters = []
+    for label, (start, end) in zip(labels, cue_intervals):
+        filters.append(
+            "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+            f"text='{label}':fontcolor=white:fontsize=15:"
+            "box=1:boxcolor=black@0.48:boxborderw=9:"
+            "x=22:y=54:"
+            f"enable='between(t,{start:.3f},{end:.3f})'"
+        )
+    return ",".join(filters)
 
 def make_prompt(shot: int) -> str:
     common = (
         "Continue the exact same cinematic short from the supplied final frame. Preserve the same clearly adult male founder, "
-        "same face, short swept dark hair, subtle stubble, charcoal blazer and black crew-neck shirt, same body proportions "
-        "and premium cinematic anime-realism style. Do not redesign him or change wardrobe. Keep the same warm technology-library "
+        "same face, short swept dark hair, subtle stubble, tailored dark navy three-piece suit, crisp white shirt and black tie, "
+        "same body proportions and premium cinematic anime-realism style. Do not redesign him or change wardrobe. "
+        "Keep the same warm technology-library "
         "environment, coherent lighting and natural anatomy. One continuous shot, smooth restrained camera movement, "
         "visible human motion and expressive eyes, realistic hand movement, no cuts, no frozen pose. "
     )
@@ -398,10 +433,11 @@ def assemble(report: dict) -> None:
         "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
         "BorderStyle=1,Outline=1.5,Shadow=0,Alignment=2,MarginV=48'"
     )
+    story_beats = make_story_beat_filters(subtitle_qc["cue_intervals"])
     run([
         "ffmpeg", "-y", "-i", str(silent_final), "-i", str(narration),
         "-filter_complex",
-        f"[0:v]{subtitle_filter}[v];"
+        f"[0:v]{subtitle_filter},{story_beats}[v];"
         f"[1:a]atempo={tempo:.6f},loudnorm=I=-16:TP=-1.5:LRA=11[a]",
         "-map", "[v]", "-map", "[a]", "-t", f"{duration:.6f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
@@ -486,6 +522,14 @@ def assemble(report: dict) -> None:
                 "burned_into_video": True,
                 "sidecar_file": str(subtitles),
                 **subtitle_qc,
+                "visual_story_beats": [
+                    "FIND THE TASK",
+                    "CONNECT THE TOOLS",
+                    "VERIFY THE WORK",
+                    "SELL THE OUTCOME",
+                    "PROVE THEN SCALE",
+                ],
+                "story_beats_burned_in": True,
             },
         },
         "completed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
