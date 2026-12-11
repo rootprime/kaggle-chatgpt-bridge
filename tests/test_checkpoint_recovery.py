@@ -22,6 +22,10 @@ class CheckpointRecoveryTests(unittest.TestCase):
             normalize_topic("RUN_LTX25: Earn using AI agents in 2027"),
             "Earn using AI agents in 2027",
         )
+        self.assertEqual(
+            normalize_topic("Earn using AI agents in 2027 — cinematic regeneration retry 3"),
+            "Earn using AI agents in 2027",
+        )
 
     def test_contiguous_prefix_stops_at_first_missing_video_or_frame(self):
         names = {
