@@ -143,7 +143,7 @@ def probe_video(path: Path) -> dict:
 
 
 def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dict:
-    """Scale Edge TTS word-boundary subtitles to match the tempo-adjusted narration."""
+    """Scale Edge TTS sentence-boundary subtitles to match the tempo-adjusted narration."""
     content = path.read_text("utf-8-sig").replace("\\r\\n", "\\n").strip()
     timestamp = re.compile(
         r"(?m)^(\\d{2}:\\d{2}:\\d{2}),(\\d{3}) --> "
@@ -483,7 +483,7 @@ def assemble(report: dict) -> None:
             "silence_gate": "PASS: no silence interval >=1.5 seconds",
             "full_decode": True,
             "subtitles": {
-                "source": "Edge TTS word-boundary SRT",
+                "source": "Edge TTS sentence-boundary SRT",
                 "burned_into_video": True,
                 "sidecar_file": str(subtitles),
                 **subtitle_qc,
