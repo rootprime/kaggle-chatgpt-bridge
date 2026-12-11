@@ -9,6 +9,7 @@ from scripts.checkpoint_recovery import (
     normalize_topic,
     safe_extract_checkpoint,
     select_best_checkpoint,
+    restored_scheduler_records,
 )
 
 
@@ -201,6 +202,36 @@ class CheckpointRecoveryTests(unittest.TestCase):
             self.assertFalse(needs_generation)
             self.assertEqual(restored_report["status"], "WAITING_FOR_APPROVED_NARRATION")
             self.assertFalse(restored_report["publication_approval"])
+
+
+    def test_restored_scheduler_rows_retain_original_shot_provenance(self):
+        report_records = [
+            {
+                "shot": 1,
+                "provider": "Lightricks/LTX-2.5",
+                "model": "Lightricks/LTX-2.5",
+                "prompt_sha256": "prompt-hash-1",
+                "continuity_input": "character_reference.png",
+                "continuity_output": "shots/shot_1_last_frame.png",
+            },
+            {
+                "shot": 2,
+                "provider": "Lightricks/LTX-2.5",
+                "model": "Lightricks/LTX-2.5",
+                "prompt_sha256": "prompt-hash-2",
+                "continuity_input": "shots/shot_1_last_frame.png",
+                "continuity_output": "shots/shot_2_last_frame.png",
+            },
+        ]
+        rows = restored_scheduler_records(report_records, [1, 2], "output/shots")
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["provider"], "Lightricks/LTX-2.5")
+        self.assertEqual(rows[0]["model"], "Lightricks/LTX-2.5")
+        self.assertEqual(rows[0]["prompt_sha256"], "prompt-hash-1")
+        self.assertEqual(rows[0]["continuity_input"], "character_reference.png")
+        self.assertEqual(rows[1]["continuity_input"], "shots/shot_1_last_frame.png")
+        self.assertTrue(rows[1]["restored_checkpoint"])
+        self.assertEqual(rows[1]["artifact"], "output/shots/shot_2.mp4")
 
 
 if __name__ == "__main__":
