@@ -61,7 +61,7 @@ class LTXAdapterTests(unittest.TestCase):
         args, kwargs = client.calls[0]
         self.assertEqual(args[:5], (
             "animate the founder", "FILE:/tmp/shot_2_last_frame.png",
-            768, 512, 4.0,
+            512, 768, 4.0,
         ))
         self.assertEqual(kwargs, {"api_name": "/run"})
         self.assertEqual(captured["client"][0], "Lightricks/LTX-2.5")
