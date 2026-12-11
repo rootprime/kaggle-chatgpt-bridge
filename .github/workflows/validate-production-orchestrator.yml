@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install visual QC test dependencies
+        run: python -m pip install --disable-pip-version-check numpy pillow
       - name: Validate resumable shot scheduler
         run: |
           python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py scripts/checkpoint_recovery.py scripts/visual_composition_qc.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py tests/test_checkpoint_recovery.py tests/test_visual_composition_qc.py
