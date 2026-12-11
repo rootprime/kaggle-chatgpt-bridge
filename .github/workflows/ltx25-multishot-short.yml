@@ -671,6 +671,18 @@ jobs:
               os.replace(report_tmp,out/"production_report.json")
           save_recovery_state("RUNNING")
 
+          # Force genuinely different visual coverage and readable physical actions.
+          # The prior run repeatedly returned tight founder portraits despite six
+          # different scene descriptions, so composition is now explicit per shot.
+          camera_blocking = {
+              1: "Wide full-body establishing shot. Track backward as the founder walks through the lab doorway, crosses toward the central console and stops. Keep the lab architecture and blue holographic panels visible.",
+              2: "Medium over-the-shoulder three-quarter view. Keep the founder's upper body and a large workflow display in frame. He raises one hand and traces animated workflow nodes that light up in sequence.",
+              3: "Wide symmetrical composition with the founder physically between two separate holographic displays. Slide the camera laterally as he turns and gestures first to fixed automation, then to the AI-agent workflow.",
+              4: "Medium side-angle waist-up shot with a holographic results report in the foreground. Push the camera in as he reaches forward and taps a chart; the chart animates upward.",
+              5: "Over-the-shoulder two-shot. Keep both the founder and a visible client hologram in frame. The founder explains with open-hand gestures while the client projection responds.",
+              6: "Wide side-on two-shot with both upper bodies and arms visible. The founder extends his arm and completes a clear handshake with the client projection; make the contact and reaction readable.",
+          }
+
           for idx,(beat,visual) in enumerate(scenes,1):
               existing=shots/f"shot_{idx}.mp4"
               if idx in completed:
@@ -701,8 +713,11 @@ jobs:
               selected_worker=None
               motion=(f"One continuous animated anime feature-film shot, no cuts. {character} "
                 f"Shot direction: {visual} The story topic is {topic}. "
+                f"Required camera and blocking: {camera_blocking[idx]} "
+                "Do not repeat the previous shot's framing. Never use a face-only portrait or static centered talking-head composition. "
+                "Keep enough of the environment and the founder's body visible to read the specified action. "
                 "Preserve the exact same illustrated face, hair, facial hair, age and dark navy three-piece suit from the input image. "
-                "Show the specified action clearly from beginning to end; do not substitute generic walking or standing. "
+                "Show the specified physical action clearly from beginning to end; do not substitute generic walking or standing. "
                 "Use expressive but controlled anime acting, natural joint motion, readable hand gestures, stable character design, "
                 "purposeful camera movement and layered animated environmental motion. Render unmistakably as hand-drawn Japanese 2D/2.5D anime: "
                 "visible intentional ink linework, stylized anime facial proportions, simplified cel-shaded lighting, painterly illustrated backgrounds. "
