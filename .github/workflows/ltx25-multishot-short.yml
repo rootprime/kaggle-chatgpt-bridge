@@ -904,6 +904,11 @@ jobs:
               else:
                   missing.append(index)
           preview_valid=preview.is_file() and preview.stat().st_size>100_000
+          composition_path=out/"visual_composition_qc_report.json"
+          try:
+              composition=json.loads(composition_path.read_text(encoding="utf-8")) if composition_path.is_file() else {}
+          except Exception as exc:
+              composition={"status":"COMPOSITION_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
           ready=preview_valid and not missing and report.get("status")=="WAITING_FOR_APPROVED_NARRATION"
           status={
               "schema_version":1,
@@ -914,8 +919,11 @@ jobs:
               "validated_shots":shot_records,
               "missing_or_too_small_shots":missing,
               "production_report_status":report.get("status","MISSING"),
+              "visual_composition_qc_status":composition.get("status","MISSING"),
+              "visual_composition_qc_warnings":composition.get("warnings",["Composition QC evidence is missing."]),
+              "visual_composition_human_review_required":True,
               "publication_approval":False,
-              "note":"Artifact upload success is not proof of video generation. Only PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; narration, rights and human review remain separate gates."
+              "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; composition QC is only a heuristic screen and human visual review, narration, rights and factual approval remain separate publication gates."
           }
           out.mkdir(parents=True,exist_ok=True)
           (out/"artifact_status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
