@@ -110,6 +110,41 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual(result.completed_shots, [1, 2, 3])
             self.assertEqual([x[0] for x in adapter.calls], [2, 3])
 
+    def test_generate_one_persists_quota_failover_and_returns_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workers = [allocation("w1", "project-a", "TOKEN_A"),
+                       allocation("w2", "project-b", "TOKEN_B")]
+            first = FakeAdapter(fail_quota_on=1)
+            second = FakeAdapter()
+            scheduler = ShotScheduler(
+                workers, {"w1": first, "w2": second},
+                {"TOKEN_A": "secret-a", "TOKEN_B": "secret-b"},
+            )
+            state = JobState(job_id="j4", topic="topic", total_shots=1)
+            path = Path(tmp) / "state.json"
+            raw, selected = scheduler.generate_one(
+                state, path, 1, "prompt", "character.png"
+            )
+            self.assertEqual(raw["path"], "/artifacts/shot-1.mp4")
+            self.assertEqual(selected.worker_id, "w2")
+            self.assertEqual(state.unavailable_workers, ["w1"])
+            restored = JobState.load(path)
+            self.assertEqual(restored.unavailable_workers, ["w1"])
+
+    def test_checkpoint_shot_records_artifact_and_worker_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = allocation("w1", "project-a", "TOKEN_A")
+            scheduler = ShotScheduler([worker], {"w1": FakeAdapter()}, {"TOKEN_A": "secret"})
+            state = JobState(job_id="j5", topic="topic", total_shots=1)
+            path = Path(tmp) / "state.json"
+            scheduler.checkpoint_shot(
+                state, path, 1, {"artifact": "shots/shot_1.mp4"}, worker
+            )
+            restored = JobState.load(path)
+            self.assertEqual(restored.completed_shots, [1])
+            self.assertEqual(restored.shot_records[0]["worker_id"], "w1")
+            self.assertEqual(restored.shot_records[0]["allocation_id"], "project-a")
+
     def test_missing_credentials_waits_without_generation(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = allocation("w1", "local-a", "TOKEN_A")
