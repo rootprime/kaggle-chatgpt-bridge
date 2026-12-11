@@ -496,6 +496,20 @@ def assemble(report: dict) -> None:
         report.pop(stale_key, None)
     report.update({
         "status": "COMPLETE",
+        "technical_status": "COMPLETE",
+        "publication_status": "NOT_APPROVED",
+        "publication_gate": {
+            "ready": False,
+            "blockers": [
+                "Founder identity and reference wardrobe are not consistently preserved across all six existing shots.",
+                "Narration has technical loudness and silence checks but has not received a human listening review.",
+                "Final editorial review and approval have not been recorded.",
+            ],
+            "note": (
+                "Technical completion means the MP4 assembled and passed automated checks. "
+                "It does not mean the video is approved for publication."
+            ),
+        },
         "provider": "Hugging Face ZeroGPU anonymous public pool",
         "space": SPACE,
         "model_for_new_shots": "LTX-2.5",
