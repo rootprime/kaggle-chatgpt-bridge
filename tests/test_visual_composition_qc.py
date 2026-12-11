@@ -15,8 +15,8 @@ class VisualCompositionQCTests(unittest.TestCase):
         edge = [1.0] + [0.0] * 15
         report = analyze([
             metric(0.71, edge), metric(0.73, edge),
-            metric(0.12, edge), metric(0.09, edge),
-            metric(0.06, edge), metric(0.07, edge),
+            metric(0.19, edge), metric(0.18, edge),
+            metric(0.17, edge), metric(0.16, edge),
         ])
         self.assertEqual(report["status"], "COMPOSITION_DIVERSITY_FLAGGED")
         self.assertTrue(any("face-dominant close-ups" in item for item in report["warnings"]))
@@ -31,9 +31,9 @@ class VisualCompositionQCTests(unittest.TestCase):
             vector[index] = 1.0
             edges.append(vector)
         report = analyze([
-            metric(0.03, edges[0]), metric(0.11, edges[1]),
-            metric(0.19, edges[2]), metric(0.28, edges[3]),
-            metric(0.37, edges[4]), metric(0.46, edges[5]),
+            metric(0.01, edges[0]), metric(0.05, edges[1]),
+            metric(0.09, edges[2]), metric(0.13, edges[3]),
+            metric(0.17, edges[4]), metric(0.21, edges[5]),
         ])
         self.assertEqual(report["status"], "COMPOSITION_SCREEN_NO_OBVIOUS_FLAGS")
         self.assertFalse(report["publication_approval"])
