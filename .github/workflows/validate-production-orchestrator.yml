@@ -45,6 +45,12 @@ jobs:
           assert "WAITING_FOR_APPROVED_NARRATION" in source
           assert "narration_request.json" in source
           assert "ShotScheduler" in source and "scheduler.generate_one" in source and "scheduler.checkpoint_shot" in source
+          assert "generate_local_fallback_shot" not in source
+          assert "use_local_fallback" not in source
+          assert "Local FFmpeg motion-graphic fallback" not in source
+          assert '"fallback_mode":"NONE_LTX_ONLY"' in source
+          assert '"direct_recording_supported":True' in source
+          assert '"voice_conversion_optional":True' in source
           assert "LTX25GradioAdapter(height=768,width=512,duration_seconds=4.0)" in source, "LTX generation must be portrait before normalization"
           assert "needs_generation=" in source and "LTX_WORKER_REGISTRY_JSON" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
