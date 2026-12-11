@@ -40,6 +40,29 @@ class SchedulerTests(unittest.TestCase):
             path = Path(tmp) / "workers.json"
             path.write_text(json.dumps({
                 "schema_version": 1,
+                "workers": [
+                    {
+                        "worker_id": "w1", "provider": "huggingface",
+                        "allocation_id": "personal-1", "allocation_group": "personal",
+                        "authorization_basis": "personal_free_account",
+                        "credential_env": "HF_TOKEN_1",
+                    },
+                    {
+                        "worker_id": "w2", "provider": "huggingface",
+                        "allocation_id": "personal-2", "allocation_group": "personal",
+                        "authorization_basis": "personal_free_account",
+                        "credential_env": "HF_TOKEN_2",
+                    },
+                ],
+            }))
+            with self.assertRaises(ValueError):
+                load_worker_registry(path)
+
+    def test_registry_allows_one_personal_free_allocation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workers.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
                 "workers": [{
                     "worker_id": "w1", "provider": "huggingface",
                     "allocation_id": "personal-1", "allocation_group": "personal",
@@ -47,8 +70,7 @@ class SchedulerTests(unittest.TestCase):
                     "credential_env": "HF_TOKEN_1",
                 }],
             }))
-            with self.assertRaises(ValueError):
-                load_worker_registry(path)
+            self.assertEqual(len(load_worker_registry(path)), 1)
 
     def test_quota_failure_fails_over_and_preserves_completed_shots(self):
         with tempfile.TemporaryDirectory() as tmp:
