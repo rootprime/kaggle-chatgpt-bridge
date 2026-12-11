@@ -10,7 +10,6 @@ on:
       - 'scripts/final_video_qc.py'
       - 'scripts/research_brief.py'
       - 'scripts/asset_provenance.py'
-      - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
