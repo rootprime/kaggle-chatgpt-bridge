@@ -813,6 +813,12 @@ jobs:
               # Continue through the remaining scenes in this run; the quota guard
               # switches to the configured fallback provider if LTX-2.5 is exhausted.
 
+          continuity_args=["python","scripts/continuity_frame_qc.py","--output",str(out/"continuity_frame_qc_report.json")]
+          for shot_idx in range(1,7):
+              conditioning=ref_path if shot_idx==1 else shots/f"shot_{shot_idx-1}_last_frame.png"
+              continuity_args.extend(["--pair",str(shot_idx),str(conditioning),str(shots/f"shot_{shot_idx}.mp4")])
+          subprocess.run(continuity_args,check=True)
+          continuity_qc=json.loads((out/"continuity_frame_qc_report.json").read_text(encoding="utf-8"))
           save_recovery_state("SHOTS_COMPLETE")
           # Build a silent visual review master. Final narration is assembled only by
           # the separate private, consent-gated human-performance workflow.
@@ -867,6 +873,9 @@ jobs:
             "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
             "visual_composition_qc_status":composition_qc.get("status"),
             "visual_composition_qc_warnings":composition_qc.get("warnings",[]),
+            "continuity_frame_qc_status":continuity_qc.get("status"),
+            "continuity_frame_qc_warnings":continuity_qc.get("warnings",[]),
+            "continuity_frame_human_review_required":True,
             "visual_composition_human_review_required":True,
             "publication_approval":False,
             "publication_blockers":["visual model/output rights review is incomplete","approved human narration and consent record are required","human factual and visual review is required"],
@@ -922,6 +931,9 @@ jobs:
               "visual_composition_qc_status":composition.get("status","MISSING"),
               "visual_composition_qc_warnings":composition.get("warnings",["Composition QC evidence is missing."]),
               "visual_composition_human_review_required":True,
+              "continuity_frame_qc_status":composition.get("continuity_frame_qc_status","MISSING"),
+              "continuity_frame_qc_warnings":composition.get("continuity_frame_qc_warnings",["Continuity frame QC evidence is missing."]),
+              "continuity_frame_human_review_required":True,
               "publication_approval":False,
               "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; composition QC is only a heuristic screen and human visual review, narration, rights and factual approval remain separate publication gates."
           }
@@ -959,6 +971,7 @@ jobs:
             output/visual_qc_report.json
             output/visual_qc_contact_sheet.jpg
             output/visual_composition_qc_report.json
+            output/continuity_frame_qc_report.json
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
