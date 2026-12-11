@@ -45,6 +45,11 @@ jobs:
           assert "preserving shot provenance" in source
           assert "Persist provenance alongside every durable shot checkpoint" in source
           assert "safe_extract_checkpoint" in source
+          record_append = source.index("generation_records.append(")
+          report_persist = source.index('save_recovery_state("RUNNING")', record_append)
+          scheduler_checkpoint = source.index("scheduler.checkpoint_shot(", record_append)
+          assert report_persist < scheduler_checkpoint, "Per-shot provenance must be durable before scheduler completion state"
+          assert "Persist the artifact files and provider/model/prompt provenance" in source
           assert ("edge" + "-tts") not in source and ("edge" + "_tts") not in source
           assert ("Communicate" + "(") not in source
           assert ("output/final_" + "short.mp4") not in source
