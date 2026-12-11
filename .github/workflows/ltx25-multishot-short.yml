@@ -605,7 +605,7 @@ jobs:
               unsupported=[w.provider for w in workers if w.provider.casefold() not in ("huggingface","hf")]
               if unsupported:
                   raise SystemExit("This production adapter currently supports Hugging Face LTX workers only; unsupported providers: "+", ".join(sorted(set(unsupported))))
-              adapters={w.worker_id:LTX25GradioAdapter(height=512,width=768,duration_seconds=4.0) for w in workers}
+              adapters={w.worker_id:LTX25GradioAdapter(height=768,width=512,duration_seconds=4.0) for w in workers}
               scheduler=ShotScheduler(workers,adapters,transient_retries=1)
               if scheduler_state_path.exists():
                   scheduler_state=JobState.load(scheduler_state_path)
