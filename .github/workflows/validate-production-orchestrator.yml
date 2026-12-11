@@ -55,6 +55,8 @@ jobs:
           assert "visual_composition_qc.py" in source
           assert "visual_composition_qc_report.json" in source
           assert "visual_composition_qc_status" in source
+          assert "visual_composition_human_review_required" in source
+          assert "composition QC is only a heuristic screen" in source
           assert 'prior_record["continuity_input"]="restored checkpoint"' not in source
           assert source.index("generation_records=list(prior_report.get") < source.index("if needs_generation:")
           record_append = source.index("generation_records.append(")
