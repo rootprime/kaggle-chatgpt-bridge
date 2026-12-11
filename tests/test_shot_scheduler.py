@@ -1,0 +1,106 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.shot_scheduler import (
+    JobState, QuotaExhausted, ShotScheduler, WorkerAllocation,
+    load_worker_registry,
+)
+
+
+class FakeAdapter:
+    def __init__(self, quota=10, fail_quota_on=None):
+        self.quota = quota
+        self.fail_quota_on = fail_quota_on
+        self.calls = []
+
+    def check_quota(self):
+        return self.quota
+
+    def generate(self, shot_number, prompt, continuity_frame, credential):
+        self.calls.append((shot_number, prompt, continuity_frame, credential))
+        if self.fail_quota_on == shot_number:
+            raise QuotaExhausted("provider quota exhausted")
+        return {"path": f"/artifacts/shot-{shot_number}.mp4"}
+
+
+def allocation(worker_id, allocation_id, env_name):
+    return WorkerAllocation(
+        worker_id=worker_id, provider="test", allocation_id=allocation_id,
+        allocation_group="approved-project", authorization_basis="self_hosted",
+        credential_env=env_name,
+    )
+
+
+class SchedulerTests(unittest.TestCase):
+    def test_registry_rejects_personal_free_account_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workers.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "workers": [{
+                    "worker_id": "w1", "provider": "huggingface",
+                    "allocation_id": "personal-1", "allocation_group": "personal",
+                    "authorization_basis": "personal_free_account",
+                    "credential_env": "HF_TOKEN_1",
+                }],
+            }))
+            with self.assertRaises(ValueError):
+                load_worker_registry(path)
+
+    def test_quota_failure_fails_over_and_preserves_completed_shots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workers = [allocation("w1", "project-a", "TOKEN_A"),
+                       allocation("w2", "project-b", "TOKEN_B")]
+            first = FakeAdapter(fail_quota_on=2)
+            second = FakeAdapter()
+            scheduler = ShotScheduler(
+                workers, {"w1": first, "w2": second},
+                {"TOKEN_A": "secret-a", "TOKEN_B": "secret-b"},
+            )
+            state = JobState(job_id="j1", topic="topic", total_shots=3)
+            result = scheduler.run(
+                state, Path(tmp) / "state.json",
+                lambda n: f"prompt-{n}",
+                lambda n: f"frame-{n-1}",
+                lambda n, raw, worker: {"artifact": raw["path"]},
+            )
+            self.assertEqual(result.status, "ALL_SHOTS_COMPLETE")
+            self.assertEqual(result.completed_shots, [1, 2, 3])
+            self.assertEqual([x[0] for x in first.calls], [1, 2])
+            self.assertEqual([x[0] for x in second.calls], [2, 3])
+            self.assertEqual(JobState.load(Path(tmp) / "state.json").completed_shots, [1, 2, 3])
+
+    def test_resume_skips_existing_completed_shots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = allocation("w1", "local-a", "TOKEN_A")
+            adapter = FakeAdapter()
+            scheduler = ShotScheduler([worker], {"w1": adapter}, {"TOKEN_A": "secret"})
+            state = JobState(job_id="j2", topic="topic", total_shots=3,
+                             completed_shots=[1], shot_records=[{"shot": 1, "artifact": "/a"}])
+            result = scheduler.run(
+                state, Path(tmp) / "state.json",
+                lambda n: f"prompt-{n}", lambda n: f"frame-{n-1}",
+                lambda n, raw, selected: {"artifact": raw["path"]},
+            )
+            self.assertEqual(result.completed_shots, [1, 2, 3])
+            self.assertEqual([x[0] for x in adapter.calls], [2, 3])
+
+    def test_missing_credentials_waits_without_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = allocation("w1", "local-a", "TOKEN_A")
+            adapter = FakeAdapter()
+            scheduler = ShotScheduler([worker], {"w1": adapter}, {})
+            state = JobState(job_id="j3", topic="topic", total_shots=1)
+            result = scheduler.run(
+                state, Path(tmp) / "state.json", lambda n: "p", lambda n: "f",
+                lambda n, raw, selected: {"artifact": raw["path"]},
+            )
+            self.assertEqual(result.status, "WAITING_FOR_ELIGIBLE_WORKER")
+            self.assertEqual(adapter.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
