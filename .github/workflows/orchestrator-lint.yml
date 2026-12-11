@@ -141,9 +141,10 @@ jobs:
           assert "verb-led action phrase" in production_text
           assert "topic-relevant close" in production_text
           assert "charge for measurable business outcomes" not in production_text
-          assert "no static-card fallback is allowed" in production_text
-          assert '"status":"WAITING_FOR_QUOTA"' in production_text
+          assert "No eligible authorized LTX worker remains; checkpoint preserved." in production_text
+          assert '"status":"WAITING_FOR_ELIGIBLE_WORKER"' in production_text
           assert '"quota_wait.json"' in production_text
+          assert "scheduler.generate_one" in production_text and "scheduler.checkpoint_shot" in production_text
           assert "The right choice depends on context" in production_text
           assert "FORCE_REGENERATE" in production_text
           assert "if not force_regenerate" in production_text
