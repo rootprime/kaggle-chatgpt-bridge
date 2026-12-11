@@ -49,9 +49,10 @@ jobs:
           wan_text=wan_path.read_text(encoding="utf-8")
           wan=yaml.safe_load(wan_text)
           assert isinstance(wan,dict) and "wan22-founder-i2v" in wan.get("jobs",{}), "Wan 2.2 workflow YAML invalid"
-          assert "queued_checks" in wan_text and "grep -Eqi 'QUEUED'" in wan_text
-          assert '"$queued_checks" -ge 60' in wan_text, "Kaggle queue wait must stop after 30 minutes"
-          assert "collecting diagnostics and exiting without consuming another hour" in wan_text
+          assert "seq 1 690" in wan_text and "sleep 30" in wan_text, "Kaggle wait must use the current bounded 5h45m poll window"
+          assert "grep -Eqi 'QUEUED|RUNNING|COMPILING'" in wan_text and "saw_fresh_active_state" in wan_text
+          assert "Ignoring COMPLETE: no QUEUED/RUNNING/COMPILING state observed" in wan_text
+          assert "within 5h45m" in wan_text, "Kaggle timeout must collect diagnostics rather than trust stale COMPLETE"
           print("PASS: Wan 2.2 workflow YAML parsed; queued Kaggle kernels have a bounded 30-minute wait and diagnostic collection.")
 
           production_path=Path(".github/workflows/ltx25-multishot-short.yml")
