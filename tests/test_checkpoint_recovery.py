@@ -86,5 +86,56 @@ class CheckpointRecoveryTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "outside.txt").exists())
 
 
+    def test_synthetic_artifact_selection_and_restore_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidates = []
+            archives = {}
+            for run_id, shot_count, created in (
+                ("older", 1, "2026-12-10T10:00:00Z"),
+                ("newer", 2, "2026-12-11T10:00:00Z"),
+            ):
+                archive_path = root / f"{run_id}.zip"
+                report = {"status": "WAITING_FOR_ELIGIBLE_WORKER", "shot_records": [
+                    {"shot": n, "provider": "huggingface", "model": "Lightricks/LTX-2.5",
+                     "prompt_sha256": f"prompt-{n}"}
+                    for n in range(1, shot_count + 1)
+                ]}
+                with zipfile.ZipFile(archive_path, "w") as archive:
+                    archive.writestr("output/topic.txt", "Earn using AI agents in 2027")
+                    archive.writestr("output/production_report.json",
+                                     __import__("json").dumps(report))
+                    for n in range(1, shot_count + 1):
+                        archive.writestr(f"output/shots/shot_{n}.mp4", f"video-{n}".encode())
+                        archive.writestr(f"output/shots/shot_{n}_last_frame.png",
+                                         f"frame-{n}".encode())
+                with zipfile.ZipFile(archive_path) as archive:
+                    names = set(archive.namelist())
+                    restored_report = __import__("json").loads(
+                        archive.read("output/production_report.json")
+                    )
+                    actual_count = contiguous_shot_count(names, 6)
+                    self.assertTrue(has_complete_shot_provenance(restored_report, actual_count))
+                    candidate = (
+                        actual_count, created, archive_path.stat().st_size,
+                        archive_path, restored_report, run_id,
+                    )
+                    candidates.append(candidate)
+                    archives[run_id] = archive_path
+
+            best = select_best_checkpoint(candidates)
+            self.assertEqual(best[-1], "newer")
+            destination = root / "restored"
+            with zipfile.ZipFile(archives[best[-1]]) as archive:
+                safe_extract_checkpoint(archive, destination)
+            self.assertEqual(
+                (destination / "output/shots/shot_1.mp4").read_bytes(), b"video-1"
+            )
+            self.assertEqual(
+                (destination / "output/shots/shot_2_last_frame.png").read_bytes(),
+                b"frame-2",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
