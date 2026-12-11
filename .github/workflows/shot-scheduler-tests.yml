@@ -4,13 +4,17 @@ on:
   pull_request:
     paths:
       - "scripts/shot_scheduler.py"
+      - "scripts/ltx25_gradio_adapter.py"
       - "tests/test_shot_scheduler.py"
+      - "tests/test_ltx25_gradio_adapter.py"
       - ".github/workflows/shot-scheduler-tests.yml"
   push:
     branches: [main]
     paths:
       - "scripts/shot_scheduler.py"
+      - "scripts/ltx25_gradio_adapter.py"
       - "tests/test_shot_scheduler.py"
+      - "tests/test_ltx25_gradio_adapter.py"
       - ".github/workflows/shot-scheduler-tests.yml"
 
 permissions:
@@ -25,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile scheduler
-        run: python -m py_compile scripts/shot_scheduler.py tests/test_shot_scheduler.py
-      - name: Run scheduler tests
-        run: python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+      - name: Compile scheduler and LTX adapter
+        run: python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py
+      - name: Run scheduler and adapter tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
