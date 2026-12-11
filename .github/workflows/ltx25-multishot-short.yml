@@ -856,6 +856,13 @@ jobs:
               composition_args.extend(["--shot",str(shots/f"shot_{shot_idx}.mp4")])
           subprocess.run(composition_args,check=True)
           composition_qc=json.loads((out/"visual_composition_qc_report.json").read_text(encoding="utf-8"))
+          identity_args=["python","scripts/character_identity_qc.py","--reference",str(ref_path),
+            "--output",str(out/"character_identity_qc_report.json"),
+            "--contact-sheet",str(out/"character_identity_review_contact_sheet.jpg")]
+          for shot_idx in range(1,7):
+              identity_args.extend(["--shot",str(shots/f"shot_{shot_idx}.mp4")])
+          subprocess.run(identity_args,check=True)
+          identity_qc=json.loads((out/"character_identity_qc_report.json").read_text(encoding="utf-8"))
           actual_providers=sorted({str(x.get("provider","UNKNOWN")) for x in generation_records})
           model_label=" + ".join(actual_providers) if actual_providers else "UNKNOWN"
           report={"status":"WAITING_FOR_APPROVED_NARRATION","topic":topic,"model":model_label,
@@ -873,6 +880,9 @@ jobs:
             "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
             "visual_composition_qc_status":composition_qc.get("status"),
             "visual_composition_qc_warnings":composition_qc.get("warnings",[]),
+            "character_identity_qc_status":identity_qc.get("status"),
+            "character_identity_qc_warnings":identity_qc.get("warnings",[]),
+            "character_identity_human_review_required":True,
             "continuity_frame_qc_status":continuity_qc.get("status"),
             "continuity_frame_qc_warnings":continuity_qc.get("warnings",[]),
             "continuity_frame_human_review_required":True,
@@ -918,6 +928,11 @@ jobs:
               composition=json.loads(composition_path.read_text(encoding="utf-8")) if composition_path.is_file() else {}
           except Exception as exc:
               composition={"status":"COMPOSITION_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
+          identity_path=out/"character_identity_qc_report.json"
+          try:
+              identity=json.loads(identity_path.read_text(encoding="utf-8")) if identity_path.is_file() else {}
+          except Exception as exc:
+              identity={"status":"CHARACTER_IDENTITY_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
           continuity_path=out/"continuity_frame_qc_report.json"
           try:
               continuity=json.loads(continuity_path.read_text(encoding="utf-8")) if continuity_path.is_file() else {}
@@ -939,6 +954,9 @@ jobs:
               "continuity_frame_qc_status":continuity.get("status","MISSING"),
               "continuity_frame_qc_warnings":continuity.get("warnings",["Continuity frame QC evidence is missing."]),
               "continuity_frame_human_review_required":True,
+              "character_identity_qc_status":identity.get("status","MISSING"),
+              "character_identity_qc_warnings":identity.get("warnings",["Character identity review evidence is missing."]),
+              "character_identity_human_review_required":True,
               "publication_approval":False,
               "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; composition QC is only a heuristic screen and human visual review, narration, rights and factual approval remain separate publication gates."
           }
@@ -977,6 +995,8 @@ jobs:
             output/visual_qc_contact_sheet.jpg
             output/visual_composition_qc_report.json
             output/continuity_frame_qc_report.json
+            output/character_identity_qc_report.json
+            output/character_identity_review_contact_sheet.jpg
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
