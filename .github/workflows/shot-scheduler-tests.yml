@@ -16,6 +16,8 @@ on:
       - "scripts/shot_scheduler.py"
       - "scripts/ltx25_gradio_adapter.py"
       - "tests/test_shot_scheduler.py"
+      - "scripts/checkpoint_recovery.py"
+      - "tests/test_checkpoint_recovery.py"
       - "tests/test_ltx25_gradio_adapter.py"
       - ".github/workflows/shot-scheduler-tests.yml"
 
