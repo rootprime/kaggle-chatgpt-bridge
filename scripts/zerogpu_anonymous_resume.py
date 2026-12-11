@@ -279,27 +279,121 @@ def generate_one_shot(shot: int, report: dict) -> None:
 
 
 def assemble(report: dict) -> None:
-    concat = OUT / "concat.txt"
-    concat.write_text("".join(f"file '{(SHOTS / f'shot_{i}.mp4').resolve()}'\n" for i in range(1, 7)), encoding="utf-8")
-    final = OUT / "zerogpu_anonymous_six_shot_final.mp4"
+    """Assemble video-only shots, add full-length narration, and hard-fail weak audio."""
+    silent_dir = OUT / "video_only"
+    silent_dir.mkdir(exist_ok=True)
+    concat = OUT / "concat_video_only.txt"
+    entries = []
+    for idx in range(1, 7):
+        source = SHOTS / f"shot_{idx}.mp4"
+        if not source.is_file():
+            raise RuntimeError(f"Missing shot required for assembly: {source}")
+        silent_clip = silent_dir / f"shot_{idx}.mp4"
+        run([
+            "ffmpeg", "-y", "-i", str(source), "-map", "0:v:0", "-an",
+            "-vf", "scale=480:854:force_original_aspect_ratio=increase,crop=480:854,setsar=1,format=yuv420p",
+            "-r", "24", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-movflags", "+faststart", str(silent_clip),
+        ])
+        entries.append(f"file '{silent_clip.resolve()}'")
+    concat.write_text("\n".join(entries) + "\n", encoding="utf-8")
+
+    silent_final = OUT / "video_only_final.mp4"
     run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat),
-        "-vf", "scale=480:854:force_original_aspect_ratio=increase,crop=480:854,setsar=1,format=yuv420p",
-        "-r", "24", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+        "-an", "-c:v", "copy", "-movflags", "+faststart", str(silent_final),
+    ])
+    video_probe = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,width,height,r_frame_rate",
+        "-of", "json", str(silent_final)
+    ], text=True))
+    video = next((x for x in video_probe["streams"] if x.get("codec_type") == "video"), None)
+    if not video or (video.get("width"), video.get("height")) != (480, 854):
+        raise RuntimeError(f"Video-only assembly failed resolution/stream validation: {video_probe}")
+    duration = float(video_probe["format"]["duration"])
+    if not 20 <= duration <= 35:
+        raise RuntimeError(f"Unexpected assembled video duration: {duration:.3f}s")
+
+    narration_text = (
+        "AI agents are changing how businesses get work done. "
+        "Start with one repetitive, expensive task. Connect the right tools, "
+        "set clear permissions, and verify every result. Then sell the outcome: "
+        "faster research, smoother operations, or better customer support. "
+        "Build trust first. Scale only when the workflow works. "
+        "That is how you create real value with AI agents."
+    )
+    narration = OUT / "narration.mp3"
+    tts = subprocess.run([
+        "edge-tts", "--voice", "en-US-GuyNeural", "--rate", "-5%",
+        "--text", narration_text, "--write-media", str(narration),
+    ], text=True, capture_output=True, check=False, timeout=180)
+    if tts.returncode != 0 or not narration.is_file() or narration.stat().st_size < 10000:
+        raise RuntimeError(f"Free Edge TTS narration generation failed: {tts.stderr[-2000:]}")
+    narration_probe = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "json", str(narration)
+    ], text=True))
+    narration_duration = float(narration_probe["format"]["duration"])
+    tempo = narration_duration / duration
+    if not 0.85 <= tempo <= 1.15:
+        raise RuntimeError(
+            f"Narration duration mismatch: voice={narration_duration:.2f}s, "
+            f"video={duration:.2f}s; refusing excessive speed change."
+        )
+
+    final = OUT / "zerogpu_anonymous_six_shot_final.mp4"
+    run([
+        "ffmpeg", "-y", "-i", str(silent_final), "-i", str(narration),
+        "-filter_complex", f"[1:a]atempo={tempo:.6f},loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+        "-map", "0:v:0", "-map", "[a]", "-t", f"{duration:.6f}",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
         "-movflags", "+faststart", str(final),
     ])
-    raw = subprocess.check_output([
+
+    final_probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries",
-        "format=duration,size:stream=codec_type,width,height,r_frame_rate",
+        "format=duration,size:stream=codec_type,codec_name,width,height,sample_rate",
         "-of", "json", str(final)
-    ], text=True)
-    probe = json.loads(raw)
-    video = next(s for s in probe["streams"] if s.get("codec_type") == "video")
-    duration = float(probe["format"]["duration"])
-    if (video.get("width"), video.get("height")) != (480, 854) or not 20 <= duration <= 35:
-        raise RuntimeError(f"Final MP4 failed validation: {probe}")
-    # Remove stale failure/cooldown metadata carried forward from earlier failed attempts.
+    ], text=True))
+    final_video = next((x for x in final_probe["streams"] if x.get("codec_type") == "video"), None)
+    final_audio = next((x for x in final_probe["streams"] if x.get("codec_type") == "audio"), None)
+    final_duration = float(final_probe["format"]["duration"])
+    if not final_video or not final_audio:
+        raise RuntimeError(f"Final MP4 must contain both video and narration audio: {final_probe}")
+    if (final_video.get("width"), final_video.get("height")) != (480, 854):
+        raise RuntimeError(f"Final video dimensions are wrong: {final_video}")
+    if abs(final_duration - duration) > 0.35:
+        raise RuntimeError(f"Audio/video duration mismatch: video={duration:.3f}s final={final_duration:.3f}s")
+
+    audio_check = subprocess.run([
+        "ffmpeg", "-hide_banner", "-i", str(final),
+        "-vn", "-af", "volumedetect,silencedetect=noise=-50dB:d=1.5",
+        "-f", "null", "-",
+    ], text=True, capture_output=True, check=False, timeout=180)
+    if audio_check.returncode != 0:
+        raise RuntimeError(f"Audio QC command failed: {audio_check.stderr[-2000:]}")
+    mean_match = re.search(r"mean_volume:\s*(-?inf|-?[0-9.]+) dB", audio_check.stderr)
+    peak_match = re.search(r"max_volume:\s*(-?inf|-?[0-9.]+) dB", audio_check.stderr)
+    if not mean_match or not peak_match:
+        raise RuntimeError("Audio QC could not read mean/peak volume.")
+    mean_db = float("-inf") if mean_match.group(1) == "-inf" else float(mean_match.group(1))
+    peak_db = float("-inf") if peak_match.group(1) == "-inf" else float(peak_match.group(1))
+    silence_starts = re.findall(r"silence_start:\s*([0-9.]+)", audio_check.stderr)
+    silence_ends = re.findall(r"silence_end:\s*([0-9.]+)", audio_check.stderr)
+    if mean_db < -35 or peak_db < -18:
+        raise RuntimeError(f"Audio level QC failed: mean={mean_db}dB peak={peak_db}dB")
+    if silence_starts or silence_ends:
+        raise RuntimeError(
+            "Audio contains a silence interval of at least 1.5 seconds; "
+            f"starts={silence_starts}, ends={silence_ends}"
+        )
+
+    decode = subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(final), "-f", "null", "-"
+    ], text=True, capture_output=True, check=False, timeout=300)
+    if decode.returncode != 0:
+        raise RuntimeError(f"Final MP4 full decode failed: {decode.stderr[-3000:]}")
+
     for stale_key in (
         "blocked_at_shot", "retry_after_utc", "reason", "last_error",
         "retry_policy", "updated_at_utc",
@@ -313,16 +407,28 @@ def assemble(report: dict) -> None:
         "authentication": "none",
         "shots_generated": 6,
         "final_video": str(final),
-        "final_video_bytes": int(probe["format"]["size"]),
-        "final_duration_seconds": duration,
+        "final_video_bytes": int(final_probe["format"]["size"]),
+        "final_duration_seconds": final_duration,
         "final_dimensions": "480x854",
         "final_fps": "24",
+        "audio": {
+            "source": "Edge TTS en-US-GuyNeural",
+            "narration_file": str(narration),
+            "narration_text": narration_text,
+            "duration_seconds": narration_duration,
+            "tempo_factor": round(tempo, 6),
+            "codec": final_audio.get("codec_name"),
+            "mean_volume_db": mean_db,
+            "peak_volume_db": peak_db,
+            "silence_gate": "PASS: no silence interval >=1.5 seconds",
+            "full_decode": True,
+        },
         "completed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "note": "Shots 1-4 were preserved from the existing checkpoint. Shots 5-6 were generated anonymously on the public LTX-2.5 ZeroGPU Space, each conditioned on the previous shot's final frame.",
+        "note": "Shots 1-4 preserved from checkpoint; shots 5-6 generated anonymously on public LTX-2.5 ZeroGPU, each conditioned on the previous shot's final frame. Final audio is newly generated narration, not model-clip audio.",
     })
     (OUT / "production_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (OUT / "zerogpu_anonymous_six_shot_receipt.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print("Six-shot MP4 assembled and validated:", json.dumps(report, indent=2), flush=True)
+    print("Six-shot MP4 assembled, narrated, fully decoded and audio-QC validated:", json.dumps(report, indent=2), flush=True)
 
 
 def main() -> int:
