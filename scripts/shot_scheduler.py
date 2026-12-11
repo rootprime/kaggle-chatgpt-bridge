@@ -138,6 +138,17 @@ class ShotScheduler:
         self.workers = workers
         self.adapters = adapters
         self.credentials = credential_env if credential_env is not None else os.environ
+        configured = [
+            (worker.worker_id, self.credentials.get(worker.credential_env))
+            for worker in workers
+            if self.credentials.get(worker.credential_env)
+        ]
+        credential_values = [value for _, value in configured]
+        if len(credential_values) != len(set(credential_values)):
+            raise ValueError(
+                "The same credential cannot be registered as multiple worker allocations; "
+                "duplicate tokens do not create additional quota or capacity"
+            )
         self.transient_retries = max(0, transient_retries)
 
     def _eligible_workers(self, excluded: set[str]) -> list[WorkerAllocation]:
