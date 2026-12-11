@@ -168,5 +168,62 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual(adapter.calls, [])
 
 
+    def test_interruption_at_shot_three_resumes_from_shot_two_without_regeneration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            worker = allocation("w1", "project-a", "TOKEN_A")
+            first_attempt = FakeAdapter(fail_quota_on=3)
+            first_scheduler = ShotScheduler(
+                [worker], {"w1": first_attempt}, {"TOKEN_A": "secret-a"}
+            )
+            state = JobState(job_id="resume-e2e", topic="topic", total_shots=6)
+            continuity = lambda n: "founder.png" if n == 1 else f"shot_{n-1}_last_frame.png"
+            checkpoint = lambda n, raw, selected: {
+                "artifact": f"shots/shot_{n}.mp4",
+                "continuity_output": f"shot_{n}_last_frame.png",
+                "prompt_sha256": f"prompt-hash-{n}",
+            }
+
+            interrupted = first_scheduler.run(
+                state, path, lambda n: f"prompt-{n}", continuity, checkpoint
+            )
+            self.assertEqual(interrupted.status, "WAITING_FOR_ELIGIBLE_WORKER")
+            self.assertEqual(interrupted.completed_shots, [1, 2])
+            self.assertEqual([call[0] for call in first_attempt.calls], [1, 2, 3])
+            self.assertEqual(first_attempt.calls[2][2], "shot_2_last_frame.png")
+            self.assertEqual(
+                [row["worker_id"] for row in interrupted.shot_records], ["w1", "w1"]
+            )
+
+            # A new workflow attempt rechecks quota instead of inheriting the
+            # previous attempt's temporary worker exclusion.
+            restored = JobState.load(path)
+            restored.unavailable_workers = []
+            second_attempt = FakeAdapter()
+            second_scheduler = ShotScheduler(
+                [worker], {"w1": second_attempt}, {"TOKEN_A": "secret-a"}
+            )
+            resumed = second_scheduler.run(
+                restored, path, lambda n: f"prompt-{n}", continuity, checkpoint
+            )
+
+            self.assertEqual(resumed.status, "ALL_SHOTS_COMPLETE")
+            self.assertEqual(resumed.completed_shots, [1, 2, 3, 4, 5, 6])
+            self.assertEqual([call[0] for call in second_attempt.calls], [3, 4, 5, 6])
+            self.assertEqual(second_attempt.calls[0][2], "shot_2_last_frame.png")
+            self.assertEqual(
+                [row["worker_id"] for row in resumed.shot_records], ["w1"] * 6
+            )
+            self.assertEqual(
+                [row["allocation_id"] for row in resumed.shot_records],
+                ["project-a"] * 6,
+            )
+            final_state = JobState.load(path)
+            self.assertEqual(final_state.completed_shots, [1, 2, 3, 4, 5, 6])
+            self.assertEqual(final_state.shot_records[0]["artifact"], "shots/shot_1.mp4")
+            self.assertEqual(final_state.shot_records[1]["artifact"], "shots/shot_2.mp4")
+
+
+
 if __name__ == "__main__":
     unittest.main()
