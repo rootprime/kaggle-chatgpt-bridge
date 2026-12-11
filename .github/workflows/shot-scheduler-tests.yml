@@ -1,0 +1,31 @@
+name: Shot scheduler unit tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/shot_scheduler.py"
+      - "tests/test_shot_scheduler.py"
+      - ".github/workflows/shot-scheduler-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/shot_scheduler.py"
+      - "tests/test_shot_scheduler.py"
+      - ".github/workflows/shot-scheduler-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile scheduler
+        run: python -m py_compile scripts/shot_scheduler.py tests/test_shot_scheduler.py
+      - name: Run scheduler tests
+        run: python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
