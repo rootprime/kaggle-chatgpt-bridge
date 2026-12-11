@@ -20,8 +20,8 @@ jobs:
           python-version: "3.11"
       - name: Validate resumable shot scheduler
         run: |
-          python -m py_compile scripts/shot_scheduler.py tests/test_shot_scheduler.py
-          python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+          python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py
+          python -m unittest discover -s tests -p "test_*.py" -v
       - name: Validate YAML, embedded Python and production safety gates
         run: |
           python -m pip install --disable-pip-version-check pyyaml
