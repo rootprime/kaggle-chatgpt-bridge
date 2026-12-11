@@ -872,12 +872,26 @@ jobs:
               continuity=json.loads(continuity_path.read_text(encoding="utf-8")) if continuity_path.is_file() else {}
           except Exception as exc:
               continuity={"status":"CONTINUITY_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
+          visual_sheet=Path(json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8")).get("contact_sheet","")) if (out/"visual_qc_report.json").is_file() else Path("")
+          visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8")) if (out/"visual_qc_report.json").is_file() else {}
+          visual_valid=(visual_qc.get("status") in ("VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","VISUAL_SCREENING_PASSED_HUMAN_REVIEW_REQUIRED")
+              and len(visual_qc.get("videos",[]))==1
+              and not visual_qc.get("hard_errors")
+              and visual_sheet.is_file() and visual_sheet.stat().st_size>1000)
+          composition_valid=(composition.get("status") in ("COMPOSITION_DIVERSITY_FLAGGED","COMPOSITION_SCREEN_NO_OBVIOUS_FLAGS")
+              and composition.get("shot_count")==6
+              and composition.get("human_visual_review_required") is True)
+          continuity_valid=(continuity.get("status") in ("CONTINUITY_CHECK_FLAGGED","CONTINUITY_SIMILARITY_SCREEN_NO_OBVIOUS_FLAGS")
+              and continuity.get("pair_count")==6
+              and continuity.get("human_visual_review_required") is True)
           identity_sheet=Path(identity.get("contact_sheet",""))
           identity_valid=(identity.get("status")=="CHARACTER_IDENTITY_REVIEW_REQUIRED"
               and identity.get("automated_identity_verification") is False
               and len(identity.get("samples",[]))==18
               and identity_sheet.is_file() and identity_sheet.stat().st_size>1000)
-          ready=preview_valid and not missing and identity_valid and report.get("status")=="WAITING_FOR_APPROVED_NARRATION"
+          ready=(preview_valid and not missing and visual_valid and composition_valid
+              and continuity_valid and identity_valid
+              and report.get("status")=="WAITING_FOR_APPROVED_NARRATION")
           status={
               "schema_version":1,
               "artifact_class":"PRODUCTION_VIDEO_AND_EVIDENCE" if ready else "DIAGNOSTICS_ONLY",
@@ -887,6 +901,11 @@ jobs:
               "validated_shots":shot_records,
               "missing_or_too_small_shots":missing,
               "production_report_status":report.get("status","MISSING"),
+              "visual_qc_status":visual_qc.get("status","MISSING"),
+              "visual_qc_evidence_valid":bool(visual_valid),
+              "visual_qc_hard_errors":visual_qc.get("hard_errors",["Visual QC evidence is missing."]),
+              "visual_composition_evidence_valid":bool(composition_valid),
+              "continuity_frame_evidence_valid":bool(continuity_valid),
               "character_identity_evidence_valid":bool(identity_valid),
               "visual_composition_qc_status":composition.get("status","MISSING"),
               "visual_composition_qc_warnings":composition.get("warnings",["Composition QC evidence is missing."]),
