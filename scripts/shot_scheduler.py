@@ -22,6 +22,7 @@ PERMITTED_BASES = {
     "paid_project_allocation",
     "provider_approved_shared_allocation",
     "self_hosted",
+    "personal_free_account",
 }
 
 
@@ -72,6 +73,13 @@ def load_worker_registry(path: str | Path) -> list[WorkerAllocation]:
         raise ValueError("worker_id values must be unique")
     if len(allocations) != len(set(allocations)):
         raise ValueError("allocation_id values must be unique; duplicate credentials do not create capacity")
+    personal_free = [worker for worker in workers
+                     if worker.authorization_basis == "personal_free_account"]
+    if len(personal_free) > 1:
+        raise ValueError(
+            "Only one personal Free Hugging Face allocation may be scheduled; "
+            "personal Free accounts cannot be rotated to multiply per-account quotas"
+        )
     return workers
 
 
