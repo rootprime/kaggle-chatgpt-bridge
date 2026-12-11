@@ -872,8 +872,12 @@ jobs:
               continuity=json.loads(continuity_path.read_text(encoding="utf-8")) if continuity_path.is_file() else {}
           except Exception as exc:
               continuity={"status":"CONTINUITY_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
-          visual_sheet=Path(json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8")).get("contact_sheet","")) if (out/"visual_qc_report.json").is_file() else Path("")
-          visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8")) if (out/"visual_qc_report.json").is_file() else {}
+          visual_path=out/"visual_qc_report.json"
+          try:
+              visual_qc=json.loads(visual_path.read_text(encoding="utf-8")) if visual_path.is_file() else {}
+          except Exception as exc:
+              visual_qc={"status":"VISUAL_QC_REPORT_UNREADABLE","hard_errors":[repr(exc)]}
+          visual_sheet=Path(visual_qc.get("contact_sheet",""))
           visual_valid=(visual_qc.get("status") in ("VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","VISUAL_SCREENING_PASSED_HUMAN_REVIEW_REQUIRED")
               and len(visual_qc.get("videos",[]))==1
               and not visual_qc.get("hard_errors")
@@ -917,7 +921,7 @@ jobs:
               "character_identity_qc_warnings":identity.get("warnings",["Character identity review evidence is missing."]),
               "character_identity_human_review_required":True,
               "publication_approval":False,
-              "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE requires a six-shot visual preview and a complete 18-frame founder identity review pack; identity still requires human inspection. Narration, rights, factual review and publication approval remain separate gates."
+              "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE requires six shot files, a visual preview, and complete visual, composition, continuity and 18-frame founder identity QC evidence. These are screening reports, not automatic approval; human inspection, narration, rights, factual review and publication approval remain separate gates."
           }
           out.mkdir(parents=True,exist_ok=True)
           (out/"artifact_status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
