@@ -61,6 +61,9 @@ jobs:
           assert "scripts/continuity_frame_qc.py" in source
           assert "continuity_frame_qc_report.json" in source
           assert "continuity_frame_human_review_required" in source
+          assert "continuity_frame_qc_status" in source
+          assert "continuity_frame_qc_warnings" in source
+          assert "continuity_frame_qc_report.json" in source
           assert 'prior_record["continuity_input"]="restored checkpoint"' not in source
           assert source.index("generation_records=list(prior_report.get") < source.index("if needs_generation:")
           record_append = source.index("generation_records.append(")
