@@ -142,6 +142,46 @@ def probe_video(path: Path) -> dict:
     return {"duration_seconds": duration, "bytes": int(data["format"]["size"]), **video}
 
 
+def scale_srt_timestamps(path: Path, tempo: float, video_duration: float) -> dict:
+    """Scale Edge TTS sentence-boundary subtitles to match the tempo-adjusted narration."""
+    content = path.read_text("utf-8-sig").replace("\r\n", "\n").strip()
+    timestamp = re.compile(
+        r"(?m)^(\d{2}:\d{2}:\d{2}),(\d{3}) --> "
+        r"(\d{2}:\d{2}:\d{2}),(\d{3})$"
+    )
+
+    def to_seconds(clock: str, ms: str) -> float:
+        hours, minutes, seconds = (int(part) for part in clock.split(":"))
+        return hours * 3600 + minutes * 60 + seconds + int(ms) / 1000
+
+    def to_stamp(value: float) -> str:
+        value = max(0.0, min(video_duration, value))
+        total_ms = int(round(value * 1000))
+        hours, remainder = divmod(total_ms, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        seconds, millis = divmod(remainder, 1000)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+    matches = list(timestamp.finditer(content))
+    if not matches:
+        raise RuntimeError("Edge TTS did not produce valid SRT timestamps.")
+    for match in reversed(matches):
+        start = to_seconds(match.group(1), match.group(2)) / tempo
+        end = to_seconds(match.group(3), match.group(4)) / tempo
+        if end <= start:
+            raise RuntimeError("Invalid or zero-length subtitle cue.")
+        replacement = f"{to_stamp(start)} --> {to_stamp(end)}"
+        content = content[:match.start()] + replacement + content[match.end():]
+    path.write_text(content + "\n", encoding="utf-8")
+    if content.count("-->") != len(matches):
+        raise RuntimeError("Subtitle timestamp validation failed.")
+    last_end = to_seconds(matches[-1].group(3), matches[-1].group(4)) / tempo
+    if last_end > video_duration + 0.25:
+        raise RuntimeError(
+            f"Subtitle timing exceeds final video: {last_end:.2f}s > {video_duration:.2f}s"
+        )
+    return {"cue_count": len(matches), "last_cue_end_seconds": round(last_end, 3)}
+
 def make_prompt(shot: int) -> str:
     common = (
         "Continue the exact same cinematic short from the supplied final frame. Preserve the same clearly adult male founder, "
@@ -315,20 +355,29 @@ def assemble(report: dict) -> None:
         raise RuntimeError(f"Unexpected assembled video duration: {duration:.3f}s")
 
     narration_text = (
-        "AI agents are changing how businesses get work done. "
-        "Start with one repetitive, expensive task. Connect the right tools, "
-        "set clear permissions, and verify every result. Then sell the outcome: "
-        "faster research, smoother operations, or better customer support. "
-        "Build trust first. Scale only when the workflow works. "
-        "That is how you create real value with AI agents."
+        "AI agents can automate repetitive business work. "
+        "Pick one costly task, connect the right tools, set clear permissions, "
+        "and verify every result. Offer faster research, customer support, "
+        "or smoother operations. Businesses pay for useful outcomes, not AI hype. "
+        "Prove the value with real results, then scale the service."
     )
     narration = OUT / "narration.mp3"
+    subtitles = OUT / "narration.srt"
     tts = subprocess.run([
         "edge-tts", "--voice", "en-US-GuyNeural", "--rate", "-5%",
         "--text", narration_text, "--write-media", str(narration),
+        "--write-subtitles", str(subtitles),
     ], text=True, capture_output=True, check=False, timeout=180)
-    if tts.returncode != 0 or not narration.is_file() or narration.stat().st_size < 10000:
-        raise RuntimeError(f"Free Edge TTS narration generation failed: {tts.stderr[-2000:]}")
+    if (
+        tts.returncode != 0
+        or not narration.is_file()
+        or narration.stat().st_size < 10000
+        or not subtitles.is_file()
+        or subtitles.stat().st_size < 100
+    ):
+        raise RuntimeError(
+            f"Free Edge TTS narration/subtitle generation failed: {tts.stderr[-2000:]}"
+        )
     narration_probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "json", str(narration)
@@ -341,13 +390,23 @@ def assemble(report: dict) -> None:
             f"video={duration:.2f}s; refusing excessive speed change."
         )
 
+    subtitle_qc = scale_srt_timestamps(subtitles, tempo, duration)
     final = OUT / "zerogpu_anonymous_six_shot_final.mp4"
+    subtitle_filter = (
+        "subtitles=filename='output/narration.srt':"
+        "force_style='FontName=DejaVu Sans,FontSize=11,Bold=1,"
+        "PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+        "BorderStyle=1,Outline=1.5,Shadow=0,Alignment=2,MarginV=48'"
+    )
     run([
         "ffmpeg", "-y", "-i", str(silent_final), "-i", str(narration),
-        "-filter_complex", f"[1:a]atempo={tempo:.6f},loudnorm=I=-16:TP=-1.5:LRA=11[a]",
-        "-map", "0:v:0", "-map", "[a]", "-t", f"{duration:.6f}",
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
-        "-movflags", "+faststart", str(final),
+        "-filter_complex",
+        f"[0:v]{subtitle_filter}[v];"
+        f"[1:a]atempo={tempo:.6f},loudnorm=I=-16:TP=-1.5:LRA=11[a]",
+        "-map", "[v]", "-map", "[a]", "-t", f"{duration:.6f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+        "-ar", "44100", "-ac", "2", "-movflags", "+faststart", str(final),
     ])
 
     final_probe = json.loads(subprocess.check_output([
@@ -422,6 +481,12 @@ def assemble(report: dict) -> None:
             "peak_volume_db": peak_db,
             "silence_gate": "PASS: no silence interval >=1.5 seconds",
             "full_decode": True,
+            "subtitles": {
+                "source": "Edge TTS sentence-boundary SRT",
+                "burned_into_video": True,
+                "sidecar_file": str(subtitles),
+                **subtitle_qc,
+            },
         },
         "completed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "note": "Shots 1-4 preserved from checkpoint; shots 5-6 generated anonymously on public LTX-2.5 ZeroGPU, each conditioned on the previous shot's final frame. Final audio is newly generated narration, not model-clip audio.",
