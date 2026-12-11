@@ -1,0 +1,33 @@
+name: Check second Hugging Face ZeroGPU quota
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quota:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read ZeroGPU quota for HF_TOKEN_ORG2
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN_ORG2 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "::error::Repository secret HF_TOKEN_ORG2 is missing or empty."
+            exit 1
+          fi
+          python -m pip install --quiet --upgrade huggingface_hub
+          python - <<'PY'
+          import os
+          from huggingface_hub import get_zero_gpu_quota
+
+          quota = get_zero_gpu_quota(token=os.environ["HF_TOKEN"])
+          print(f"Quota base: {quota.base:.0f} GPU-seconds ({quota.base / 60:.2f} minutes)")
+          print(f"Remaining: {quota.remaining:.0f} GPU-seconds ({quota.remaining / 60:.2f} minutes)")
+          print(f"Used: {(quota.base - quota.remaining):.0f} GPU-seconds")
+          print(f"Resets at: {quota.resets_at.isoformat() if quota.resets_at else 'not scheduled'}")
+          print(f"Over-quota used: {quota.overquota_used if quota.overquota_used is not None else 0} GPU-seconds")
+          PY
