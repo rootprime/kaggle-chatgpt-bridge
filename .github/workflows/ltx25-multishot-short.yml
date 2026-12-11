@@ -782,6 +782,10 @@ jobs:
                 "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
                 "audio_codec":a["codec_name"],"continuity_input":shot_input_frame})
               if selected_worker is not None:
+                  generation_records[-1]["worker_id"]=selected_worker.worker_id
+                  generation_records[-1]["allocation_id"]=selected_worker.allocation_id
+                  generation_records[-1]["allocation_group"]=selected_worker.allocation_group
+              if selected_worker is not None:
                   scheduler.checkpoint_shot(
                       scheduler_state,scheduler_state_path,idx,
                       {"artifact":str(normalized),"prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),
