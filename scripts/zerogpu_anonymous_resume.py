@@ -299,6 +299,12 @@ def assemble(report: dict) -> None:
     duration = float(probe["format"]["duration"])
     if (video.get("width"), video.get("height")) != (480, 854) or not 20 <= duration <= 35:
         raise RuntimeError(f"Final MP4 failed validation: {probe}")
+    # Remove stale failure/cooldown metadata carried forward from earlier failed attempts.
+    for stale_key in (
+        "blocked_at_shot", "retry_after_utc", "reason", "last_error",
+        "retry_policy", "updated_at_utc",
+    ):
+        report.pop(stale_key, None)
     report.update({
         "status": "COMPLETE",
         "provider": "Hugging Face ZeroGPU anonymous public pool",
@@ -343,9 +349,7 @@ def main() -> int:
     if count == 6:
         final = OUT / "zerogpu_anonymous_six_shot_final.mp4"
         if final.is_file() and final.stat().st_size > 100000:
-            report["status"] = "COMPLETE"
-            print("Six-shot output already exists; no new GPU request submitted.", flush=True)
-            return 0
+            print("Six-shot output already exists; refreshing validated receipt without a GPU request.", flush=True)
         assemble(report)
         return 0
 
