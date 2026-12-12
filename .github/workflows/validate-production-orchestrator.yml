@@ -18,6 +18,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install visual QC test dependencies
+        run: python -m pip install --disable-pip-version-check numpy pillow
+      - name: Validate resumable shot scheduler
+        run: |
+          python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py scripts/checkpoint_recovery.py scripts/visual_composition_qc.py scripts/continuity_frame_qc.py scripts/character_identity_qc.py tests/test_character_identity_qc.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py tests/test_checkpoint_recovery.py tests/test_visual_composition_qc.py tests/test_continuity_frame_qc.py scripts/worker_preflight.py tests/test_worker_preflight.py
+          python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+          python -m unittest discover -s tests -p "test_checkpoint_recovery.py" -v
+          python -m unittest discover -s tests -p "test_visual_composition_qc.py" -v
+          python -m unittest discover -s tests -p "test_continuity_frame_qc.py" -v
+          python -m unittest discover -s tests -p "test_character_identity_qc.py" -v
+          python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
+          python -m unittest discover -s tests -p "test_worker_preflight.py" -v
       - name: Validate YAML, embedded Python and production safety gates
         run: |
           python -m pip install --disable-pip-version-check pyyaml
@@ -33,9 +45,55 @@ jobs:
           assert "visual_preview.mp4" in source
           assert "WAITING_FOR_APPROVED_NARRATION" in source
           assert "narration_request.json" in source
-          assert "get_zero_gpu_quota" in source and "needs_generation=" in source
+          assert "ShotScheduler" in source and "scheduler.generate_one" in source and "scheduler.checkpoint_shot" in source
+          assert "generate_local_fallback_shot" not in source
+          assert "use_local_fallback" not in source
+          assert "Local FFmpeg motion-graphic fallback" not in source
+          assert '"fallback_mode":"NONE_LTX_ONLY"' in source
+          assert '"direct_recording_supported":True' in source
+          assert '"voice_conversion_optional":True' in source
+          assert "LTX25GradioAdapter(" in source and "space=w.space" in source, "Each worker must use its own configured Space endpoint"
+          assert "len(workers) < 2" in source, "Production must fail closed unless dual-worker configuration is present"
+          assert "missing_credentials" in source and "LTX_WORKER_REGISTRY_JSON is required" in source
+          assert "needs_generation=" in source and "LTX_WORKER_REGISTRY_JSON" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
           assert "preserving shot provenance" in source
+          assert "Persist provenance alongside every durable shot checkpoint" in source
+          assert "safe_extract_checkpoint" in source
+          assert "restored_scheduler_records" in source
+          assert "camera_blocking = {" in source
+          assert "Do not repeat the previous shot's framing" in source
+          assert "Never use a face-only portrait" in source
+          assert "visual_composition_qc.py" in source
+          assert "visual_composition_qc_report.json" in source
+          assert "visual_composition_qc_status" in source
+          assert "visual_composition_human_review_required" in source
+          assert "visual_composition_qc_status" in source and "visual_composition_human_review_required" in source
+          assert "visual_qc_evidence_valid" in source
+          assert "visual_composition_evidence_valid" in source
+          assert "continuity_frame_evidence_valid" in source
+          assert "visual_valid and composition_valid" in source
+          assert "continuity_valid and identity_valid" in source
+          assert "scripts/continuity_frame_qc.py" in source
+          assert "continuity_frame_qc_report.json" in source
+          assert "scripts/character_identity_qc.py" in source
+          assert "character_identity_qc_report.json" in source
+          assert "character_identity_review_contact_sheet.jpg" in source
+          assert "character_identity_qc_status" in source
+          assert "character_identity_human_review_required" in source
+          assert "character_identity_evidence_valid" in source
+          assert "len(identity.get(\"samples\",[]))==18" in source
+          assert "continuity_frame_human_review_required" in source
+          assert "continuity_frame_qc_status" in source
+          assert "continuity_frame_qc_warnings" in source
+          assert "continuity_frame_qc_report.json" in source
+          assert 'prior_record["continuity_input"]="restored checkpoint"' not in source
+          assert source.index("generation_records=list(prior_report.get") < source.index("if needs_generation:")
+          record_append = source.index("generation_records.append(")
+          report_persist = source.index('save_recovery_state("RUNNING")', record_append)
+          scheduler_checkpoint = source.index("scheduler.checkpoint_shot(", record_append)
+          assert report_persist < scheduler_checkpoint, "Per-shot provenance must be durable before scheduler completion state"
+          assert "Persist the artifact files and provider/model/prompt provenance" in source
           assert ("edge" + "-tts") not in source and ("edge" + "_tts") not in source
           assert ("Communicate" + "(") not in source
           assert ("output/final_" + "short.mp4") not in source

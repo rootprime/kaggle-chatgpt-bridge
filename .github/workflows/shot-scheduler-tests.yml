@@ -1,0 +1,48 @@
+name: Shot scheduler unit tests
+
+on:
+  pull_request:
+    paths:
+      - "scripts/shot_scheduler.py"
+      - "scripts/ltx25_gradio_adapter.py"
+      - "tests/test_shot_scheduler.py"
+      - "scripts/checkpoint_recovery.py"
+      - "tests/test_checkpoint_recovery.py"
+      - "tests/test_ltx25_gradio_adapter.py"
+      - "scripts/worker_preflight.py"
+      - "tests/test_worker_preflight.py"
+      - ".github/workflows/dual-worker-preflight.yml"
+      - ".github/workflows/shot-scheduler-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/shot_scheduler.py"
+      - "scripts/ltx25_gradio_adapter.py"
+      - "tests/test_shot_scheduler.py"
+      - "scripts/checkpoint_recovery.py"
+      - "tests/test_checkpoint_recovery.py"
+      - "tests/test_ltx25_gradio_adapter.py"
+      - ".github/workflows/shot-scheduler-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile scheduler and LTX adapter
+        run: python -m py_compile scripts/shot_scheduler.py scripts/ltx25_gradio_adapter.py scripts/checkpoint_recovery.py tests/test_shot_scheduler.py tests/test_ltx25_gradio_adapter.py tests/test_checkpoint_recovery.py scripts/worker_preflight.py tests/test_worker_preflight.py
+      - name: Run scheduler tests
+        run: python -m unittest discover -s tests -p "test_shot_scheduler.py" -v
+      - name: Run checkpoint recovery tests
+        run: python -m unittest discover -s tests -p "test_checkpoint_recovery.py" -v
+      - name: Run LTX adapter tests
+        run: python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
+      - name: Run worker preflight tests
+        run: python -m unittest discover -s tests -p "test_worker_preflight.py" -v

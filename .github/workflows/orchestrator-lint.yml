@@ -12,6 +12,10 @@ on:
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
+      - 'tests/test_script_quality_gate.py'
+      - 'scripts/worker_preflight.py'
+      - 'tests/test_worker_preflight.py'
+      - '.github/workflows/dual-worker-preflight.yml'
       - 'scripts/create_human_review_checklist.py'
       - 'scripts/visual_qc.py'
   pull_request:
@@ -25,6 +29,9 @@ on:
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
+      - 'scripts/worker_preflight.py'
+      - 'tests/test_worker_preflight.py'
+      - '.github/workflows/dual-worker-preflight.yml'
       - 'scripts/create_human_review_checklist.py'
   workflow_dispatch:
 
@@ -49,10 +56,20 @@ jobs:
           wan_text=wan_path.read_text(encoding="utf-8")
           wan=yaml.safe_load(wan_text)
           assert isinstance(wan,dict) and "wan22-founder-i2v" in wan.get("jobs",{}), "Wan 2.2 workflow YAML invalid"
-          assert "queued_checks" in wan_text and "grep -Eqi 'QUEUED'" in wan_text
-          assert '"$queued_checks" -ge 60' in wan_text, "Kaggle queue wait must stop after 30 minutes"
-          assert "collecting diagnostics and exiting without consuming another hour" in wan_text
+          assert "seq 1 690" in wan_text and "sleep 30" in wan_text, "Kaggle wait must use the current bounded 5h45m poll window"
+          assert "grep -Eqi 'QUEUED|RUNNING|COMPILING'" in wan_text and "saw_fresh_active_state" in wan_text
+          assert "Ignoring COMPLETE: no QUEUED/RUNNING/COMPILING state observed" in wan_text
+          assert "within 5h45m" in wan_text, "Kaggle timeout must collect diagnostics rather than trust stale COMPLETE"
           print("PASS: Wan 2.2 workflow YAML parsed; queued Kaggle kernels have a bounded 30-minute wait and diagnostic collection.")
+
+          preflight_path=Path(".github/workflows/dual-worker-preflight.yml")
+          preflight=yaml.safe_load(preflight_path.read_text(encoding="utf-8"))
+          preflight_triggers=preflight.get("on",preflight.get(True,{})) if isinstance(preflight,dict) else {}
+          assert isinstance(preflight_triggers,dict) and "workflow_dispatch" in preflight_triggers
+          assert "scripts/worker_preflight.py" in preflight_path.read_text(encoding="utf-8")
+          preflight_script=Path("scripts/worker_preflight.py")
+          compile(preflight_script.read_text(encoding="utf-8"),str(preflight_script),"exec")
+          print("PASS: dual-worker preflight workflow parsed; no-inference validator compiles.")
 
           production_path=Path(".github/workflows/ltx25-multishot-short.yml")
           production=yaml.safe_load(production_path.read_text(encoding="utf-8"))
@@ -136,13 +153,18 @@ jobs:
           compile(script_gate_source,str(script_gate_path),"exec")
           assert "script_quality_gate.py" in production_text
           assert "script_quality_report.json" in production_text
+          assert "Revalidate restored narration before accepting a checkpoint" in production_text
+          assert "steps.restore_checkpoint.outputs.skip_production == 'true'" in production_text
+          assert "stale earlier quality report cannot bypass current narration checks" in production_text
           assert "Normalize requested topic before research and checkpoint lookup" in production_text
           assert "verb-led action phrase" in production_text
           assert "topic-relevant close" in production_text
           assert "charge for measurable business outcomes" not in production_text
-          assert "no static-card fallback is allowed" in production_text
-          assert '"status":"WAITING_FOR_QUOTA"' in production_text
+          assert "No eligible authorized LTX worker remains; checkpoint preserved." in production_text
+          assert '"status":"WAITING_FOR_ELIGIBLE_WORKER"' in production_text
           assert '"quota_wait.json"' in production_text
+          assert "scheduler.generate_one" in production_text and "scheduler.checkpoint_shot" in production_text
+          assert "LTX25GradioAdapter(" in production_text and "space=w.space" in production_text, "Each LTX worker must use its own configured Space endpoint"
           assert "The right choice depends on context" in production_text
           assert "FORCE_REGENERATE" in production_text
           assert "if not force_regenerate" in production_text
@@ -154,6 +176,8 @@ jobs:
           assert "human_review_checklist.md" in review_source
           assert "Publication automation is disabled" in review_source
           assert "duplicate_scene_pairs" in script_gate_source
+          assert "sentence_redundancy" in script_gate_source
+          assert "repeated_sentence_pairs" in script_gate_source
           assert "TEXT_ONLY_PATTERNS" in script_gate_source
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
@@ -251,6 +275,8 @@ jobs:
               assert record["voice_publication_clearance"] is False
           print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
           PY
+          python -m py_compile scripts/script_quality_gate.py tests/test_script_quality_gate.py
+          python -m unittest discover -s tests -p "test_script_quality_gate.py" -v
           python - <<'PY'
           import json, subprocess, sys, tempfile
           from pathlib import Path

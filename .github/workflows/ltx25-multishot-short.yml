@@ -2,15 +2,10 @@ name: LTX-2.5 multi-shot anime Short production
 # Explicit production request: Earn using AI agents in 2027
 
 on:
-  push:
-    paths:
-      - '.github/workflows/ltx25-multishot-short.yml'
   issues:
     types: [opened]
   issue_comment:
     types: [created]
-  schedule:
-    - cron: '0 22 6 12 *'  # one-shot cooldown retry: 22:00 UTC on 6 Dec 2026 (03:30 IST on 7 Dec)
   workflow_dispatch:
     inputs:
       topic:
@@ -33,12 +28,15 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]')) || (github.event_name == 'issue_comment' && github.event.action == 'created' && contains(github.event.comment.body, '/regenerate') && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]')) || (github.event_name == 'issue_comment' && github.event.action == 'created' && contains(github.event.comment.body, '/regenerate') && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      LTX_WORKER_REGISTRY_JSON: ${{ secrets.LTX_WORKER_REGISTRY_JSON }}
+      LTX_TEAM_TOKEN_1: ${{ secrets.LTX_TEAM_TOKEN_1 }}
+      LTX_TEAM_TOKEN_2: ${{ secrets.LTX_TEAM_TOKEN_2 }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       CURRENT_RUN_ID: ${{ github.run_id }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -48,7 +46,7 @@ jobs:
       CLOUDINARY_API_SECRET: ${{ secrets.CLOUDINARY_API_SECRET }}
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
-      FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' || github.event_name == 'schedule' }}
+      FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' }}
 
     steps:
       - name: Checkout production code and QC scripts
@@ -84,16 +82,12 @@ jobs:
           mkdir -p output
           python - <<'PY'
           import os, requests, zipfile, io, json
+          from scripts.checkpoint_recovery import (
+              normalize_topic, contiguous_shot_count,
+              has_complete_shot_provenance, select_best_checkpoint,
+              safe_extract_checkpoint, restored_scheduler_records,
+          )
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
-          import re
-          def normalize_topic(value):
-              # Older checkpoints wrote a literal backslash-n before the real newline.
-              value=(value or "").replace("\\n"," ").strip()
-              prefix="[LTX25 MULTISHOT]"
-              if value.startswith(prefix): value=value[len(prefix):].strip().lstrip(":").strip()
-              if value.startswith("RUN_LTX25:"): value=value[len("RUN_LTX25:"):].strip()
-              value=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)|launch\s+production|extended\s+queue\s+attempt|research-grounded\s+six-shot\s+production).*$",value,flags=re.I,maxsplit=1)[0]
-              return " ".join(value.split())[:400]
           requested=normalize_topic(os.environ.get("TOPIC",""))
           force_regenerate=os.environ.get("FORCE_REGENERATE","false").lower()=="true"
           if force_regenerate:
@@ -124,12 +118,7 @@ jobs:
                           checkpoint_topic=z.read(topic_member).decode("utf-8").strip()
                           checkpoint_identity=normalize_topic(checkpoint_topic)
                           if requested and checkpoint_identity.casefold()!=requested.casefold(): continue
-                          shot_count=0
-                          for idx in range(1,7):
-                              if any(n.endswith(f"shots/shot_{idx}.mp4") for n in names) and any(n.endswith(f"shots/shot_{idx}_last_frame.png") for n in names):
-                                  shot_count=idx
-                              else:
-                                  break
+                          shot_count=contiguous_shot_count(names,6)
                           created=run.get("created_at","")
                           evaluation_member=next((n for n in names if n.endswith("evaluation_history.jsonl")),None)
                           if evaluation_member and created>=latest_evaluation_time:
@@ -144,15 +133,7 @@ jobs:
                               latest_aux=(archive,report,checkpoint_topic)
                               latest_aux_time=created
                           if not force_regenerate:
-                              shot_records = report.get("shot_records", []) if isinstance(report, dict) else []
-                              records_by_shot = {int(item["shot"]): item for item in shot_records if isinstance(item, dict) and str(item.get("shot", "")).isdigit()}
-                              metadata_complete = all(
-                                  idx in records_by_shot
-                                  and records_by_shot[idx].get("provider") not in (None, "", "UNKNOWN", "UNKNOWN_RESTORED_CHECKPOINT")
-                                  and records_by_shot[idx].get("model") not in (None, "", "UNKNOWN")
-                                  and records_by_shot[idx].get("prompt_sha256")
-                                  for idx in range(1, shot_count + 1)
-                              )
+                              metadata_complete=has_complete_shot_provenance(report,shot_count)
                               if shot_count and not metadata_complete:
                                   print(f"Rejecting checkpoint {art.get('id')}: existing shots lack provider/model/prompt provenance; regenerate instead of relabeling unknown assets.")
                                   continue
@@ -160,9 +141,9 @@ jobs:
                   except zipfile.BadZipFile:
                       print(f"Skipping unreadable checkpoint artifact {art.get('id')}.")
           if candidates:
-              best=max(candidates,key=lambda item:(item[0],item[1],item[2]))
+              best=select_best_checkpoint(candidates)
               shot_count,created,size,archive,checkpoint_topic,report,artifact_id,run_id=best
-              with zipfile.ZipFile(io.BytesIO(archive)) as z: z.extractall("output")
+              with zipfile.ZipFile(io.BytesIO(archive)) as z: safe_extract_checkpoint(z,"output")
               # Purge legacy synthesized narration and any old muxed render from restored artifacts.
               for legacy_name in ("voice.mp3", "original_score.wav", "final_short.mp4", "final_short_uncaptioned.mp4"):
                   legacy_path=os.path.join("output", legacy_name)
@@ -323,6 +304,30 @@ jobs:
                   print("Recorded cooldown elapsed; proceeding to live Hugging Face quota preflight.")
           PY
 
+      - name: Revalidate restored narration before accepting a checkpoint
+        if: steps.restore_checkpoint.outputs.skip_production == 'true'
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          out = Path("output")
+          report_path = out / "production_report.json"
+          script_path = out / "script_plan.json"
+          report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+          if not script_path.is_file():
+              if report.get("status") == "WAITING_FOR_APPROVED_NARRATION":
+                  raise SystemExit("Complete visual checkpoint is missing its approved narration script.")
+              print("No restored narration script exists yet; production remains paused by its current checkpoint state.")
+          else:
+              subprocess.run([
+                  sys.executable, "scripts/script_quality_gate.py",
+                  "--plan", str(script_path),
+                  "--topic", __import__("os").environ["TOPIC"],
+                  "--output", "output/script_quality_report.json",
+              ], check=True)
+              print("Restored script revalidated; a stale earlier quality report cannot bypass current narration checks.")
+          PY
+
       - name: Research the exact topic before script generation
         if: steps.restore_checkpoint.outputs.skip_production != 'true'
         run: |
@@ -339,8 +344,8 @@ jobs:
           from pathlib import Path
           import requests, base64, numpy as np
           from PIL import Image
-          from gradio_client import Client, handle_file
-          from gradio_client.exceptions import AppError
+          from scripts.shot_scheduler import JobState, ShotScheduler, load_worker_registry
+          from scripts.ltx25_gradio_adapter import LTX25GradioAdapter
 
           import re
           raw_topic=os.environ.get("TOPIC","").strip()
@@ -519,108 +524,81 @@ jobs:
               }
               generation_meta_path.write_text(json.dumps(generation_meta,indent=2),encoding="utf-8")
 
-          def generate_local_fallback_shot(prompt, previous_frame, idx):
-              # Free, local fallback: preserve the current founder frame and animate a
-              # polished explanatory graphic. No external video API or paid credits.
-              from PIL import ImageDraw, ImageFont, ImageFilter
-              W,H=720,1280
-              bg=Image.open(previous_frame).convert("RGB").resize((W,H),Image.Resampling.LANCZOS)
-              bg=bg.filter(ImageFilter.GaussianBlur(10))
-              overlay=Image.new("RGBA",(W,H),(3,12,28,188))
-              canvas=Image.alpha_composite(bg.convert("RGBA"),overlay)
-              draw=ImageDraw.Draw(canvas)
-              font_path="/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-              body_path="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-              try:
-                  f_title=ImageFont.truetype(font_path,34); f_body=ImageFont.truetype(body_path,23)
-                  f_label=ImageFont.truetype(font_path,18); f_step=ImageFont.truetype(font_path,22)
-              except OSError:
-                  f_title=f_body=f_label=f_step=ImageFont.load_default()
-              headings={
-                  3:("RULE-BASED AUTOMATION","Fixed triggers. Fixed steps. Predictable output.",["TRIGGER","FIXED RULES","OUTPUT"]),
-                  4:("AI AGENTS","A goal-driven system adapts within its permissions.",["GOAL","CONTEXT","TOOLS","RESULT"]),
-                  5:("A REAL BUSINESS EXAMPLE","A customer inquiry becomes a verified workflow.",["CRM","CHECK STOCK","DRAFT REPLY","HUMAN REVIEW"]),
-                  6:("CONTROLLED AUTONOMY","Useful agents need boundaries and verification.",["PERMISSIONS","VERIFY","APPROVE","DELIVER"])
-              }
-              heading,sub,steps=headings.get(idx,("AI WORKFLOW","Connect tools. Verify results. Deliver outcomes.",["INPUT","PROCESS","CHECK","OUTPUT"]))
-              draw.rounded_rectangle((34,48,686,1200),radius=28,outline=(40,190,255,210),width=3,fill=(4,18,38,218))
-              draw.text((62,82),"FOUNDER SYSTEMS  /  2027",font=f_label,fill=(90,210,255,255))
-              draw.line((62,125,658,125),fill=(30,145,210,220),width=2)
-              y=170
-              for line in [heading]:
-                  draw.text((62,y),line,font=f_title,fill=(245,250,255,255)); y+=66
-              # Wrap explanatory copy to a readable two-line block.
-              words=sub.split(); lines=[]; line=""
-              for word in words:
-                  candidate=(line+" "+word).strip()
-                  if draw.textlength(candidate,font=f_body)>570 and line:
-                      lines.append(line); line=word
-                  else: line=candidate
-              if line: lines.append(line)
-              for line in lines[:3]:
-                  draw.text((62,y),line,font=f_body,fill=(175,210,235,255)); y+=38
-              y+=50
-              for n,step in enumerate(steps):
-                  box=(62,y,658,y+112)
-                  draw.rounded_rectangle(box,radius=18,fill=(8,40,68,235),outline=(40,170,225,230),width=2)
-                  draw.ellipse((82,y+29,136,y+83),fill=(10,120,170,255),outline=(110,220,255,255),width=2)
-                  draw.text((99,y+42),str(n+1),font=f_label,fill=(255,255,255,255))
-                  draw.text((158,y+38),step,font=f_step,fill=(245,250,255,255))
-                  y+=138
-                  if n<len(steps)-1:
-                      draw.line((360,y-25,360,y-5),fill=(80,205,255,255),width=4)
-              draw.text((62,1135),"HUMAN OVERSIGHT  •  MEASURABLE OUTCOMES",font=f_label,fill=(95,205,245,255))
-              still=shots/f"shot_{idx}_local_fallback.jpg"
-              canvas.convert("RGB").save(still,quality=92)
-              target=shots/f"shot_{idx}_local_fallback.mp4"
-              vf="scale=600:1067,zoompan=z='1.0+0.035*on/95':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=96:s=720x1280:fps=24,fade=t=in:st=0:d=0.25,fade=t=out:st=3.7:d=0.25,format=yuv420p"
-              subprocess.run(["ffmpeg","-y","-loop","1","-i",str(still),"-vf",vf,"-t","4","-r","24","-an","-c:v","libx264","-preset","veryfast","-crf","20",str(target)],
-                  check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-              print(f"Local motion-graphic fallback generated for shot {idx}; external video APIs were not called.",flush=True)
-              return str(target)
-
-
-          # Only require account quota when at least one shot actually needs generation.
-          needs_generation=not all(
-              (shots/f"shot_{idx}.mp4").is_file() and (shots/f"shot_{idx}_last_frame.png").is_file()
-              for idx in range(1,len(scenes)+1)
-          )
-          hf_token=os.environ.get("HF_TOKEN") or None
-          if needs_generation:
-              if not hf_token:
-                  raise SystemExit("HF_TOKEN Actions secret is missing. Add a Hugging Face user access token; refusing anonymous ZeroGPU generation.")
-              # Query account-level ZeroGPU quota before spending GPU time.
-              try:
-                  from huggingface_hub import get_zero_gpu_quota
-                  quota=get_zero_gpu_quota(token=hf_token)
-                  resets=quota.resets_at.isoformat() if quota.resets_at else "not scheduled"
-                  print(f"Hugging Face ZeroGPU quota: {quota.remaining:.0f}/{quota.base:.0f} GPU-seconds remaining; resets_at={resets}; overquota_used={quota.overquota_used}.",flush=True)
-                  if quota.remaining <= 0:
-                      raise SystemExit(f"Hugging Face account ZeroGPU quota is exhausted; reset time: {resets}. Preserving checkpoints and stopping before generation.")
-              except SystemExit:
-                  raise
-              except Exception as exc:
-                  message=str(exc)
-                  if any(code in message for code in ("401","403","billing","read-billing","permission")):
-                      raise SystemExit("HF_TOKEN is valid only if it has billing-usage read permission for the ZeroGPU quota endpoint. Update the token's fine-grained permissions (Billing > Read billing usage and payment method status), then rerun. Details: "+message[:500])
-                  raise SystemExit("Could not verify Hugging Face ZeroGPU quota; refusing to spend GPU time without a successful preflight. "+message[:500])
-          else:
-              print("All six topic-matched shots are already present; skipping ZeroGPU quota preflight because no GPU generation is needed.",flush=True)
-          client=None
-          print("LTX-2.5 client will connect lazily on the first shot; a connection failure will use the free local fallback.",flush=True)
-          previous=ref_path
           prior_report_path=out/"production_report.json"
           prior_report=json.loads(prior_report_path.read_text(encoding="utf-8")) if prior_report_path.exists() else {}
           generation_records=list(prior_report.get("shot_records", []))
-          start=time.time()
-          new_generated=0
-          use_local_fallback=False
           completed=[]
           for i in range(1,len(scenes)+1):
               mp4=shots/f"shot_{i}.mp4"
               last=shots/f"shot_{i}_last_frame.png"
               if mp4.exists() and last.exists(): completed.append(i)
               else: break
+          # Only require account quota when at least one shot actually needs generation.
+          needs_generation=not all(
+              (shots/f"shot_{idx}.mp4").is_file() and (shots/f"shot_{idx}_last_frame.png").is_file()
+              for idx in range(1,len(scenes)+1)
+          )
+          scheduler=None
+          scheduler_state=None
+          scheduler_state_path=out/"shot_scheduler_state.json"
+          if needs_generation:
+              registry_json=os.environ.get("LTX_WORKER_REGISTRY_JSON","").strip()
+              if registry_json:
+                  try:
+                      registry_payload=json.loads(registry_json)
+                  except json.JSONDecodeError as exc:
+                      raise SystemExit("LTX_WORKER_REGISTRY_JSON is not valid JSON: "+str(exc))
+              else:
+                  raise SystemExit(
+                      "LTX_WORKER_REGISTRY_JSON is required. Configure at least two "
+                      "independently authorized allocations with separate credentials; "
+                      "single-token fallback is disabled."
+                  )
+              registry_path=out/"worker_registry.json"
+              registry_path.write_text(json.dumps(registry_payload,indent=2),encoding="utf-8")
+              workers=load_worker_registry(registry_path)
+              if len(workers) < 2:
+                  raise SystemExit("Dual-worker production requires at least two independently authorized allocations.")
+              missing_credentials=[w.credential_env for w in workers if not os.environ.get(w.credential_env)]
+              if missing_credentials:
+                  raise SystemExit("Missing worker credentials: "+", ".join(sorted(set(missing_credentials))))
+              unsupported=[w.provider for w in workers if w.provider.casefold() not in ("huggingface","hf")]
+              if unsupported:
+                  raise SystemExit("This production adapter currently supports Hugging Face LTX workers only; unsupported providers: "+", ".join(sorted(set(unsupported))))
+              adapters={
+                  w.worker_id:LTX25GradioAdapter(
+                      space=w.space,height=768,width=512,duration_seconds=4.0
+                  )
+                  for w in workers
+              }
+              scheduler=ShotScheduler(workers,adapters,transient_retries=1)
+              if scheduler_state_path.exists():
+                  scheduler_state=JobState.load(scheduler_state_path)
+                  if scheduler_state.topic.casefold()!=topic.casefold() or scheduler_state.total_shots!=len(scenes):
+                      raise RuntimeError("Saved scheduler state belongs to another topic or shot count.")
+              else:
+                  scheduler_state=JobState(
+                      job_id=hashlib.sha256(topic.encode("utf-8")).hexdigest()[:20],
+                      topic=topic,total_shots=len(scenes)
+                  )
+              # Quota exclusions last for one workflow attempt; completed shot
+              # checkpoints persist and each retry rechecks provider quota.
+              scheduler_state.unavailable_workers=[]
+              scheduler_state.completed_shots=sorted(set(scheduler_state.completed_shots+completed))
+              restored_rows=restored_scheduler_records(generation_records,completed,shots)
+              existing_scheduler_shots={int(row.get("shot",-1)) for row in scheduler_state.shot_records}
+              scheduler_state.shot_records.extend(
+                  row for row in restored_rows
+                  if int(row["shot"]) not in existing_scheduler_shots
+              )
+              scheduler_state.save(scheduler_state_path)
+              print(f"Scheduler initialized with {len(workers)} configured allocation(s); credentials remain in environment secrets.",flush=True)
+          else:
+              print("All six topic-matched shots are already present; no worker allocation or GPU quota check is needed.",flush=True)
+          print("LTX-2.5 generation will be dispatched through the resumable shot scheduler.",flush=True)
+          previous=ref_path
+          start=time.time()
+          new_generated=0
           if completed:
               previous=shots/f"shot_{completed[-1]}_last_frame.png"
               print(f"Checkpoint restored: {len(completed)} completed shots; resuming at shot {completed[-1]+1}.",flush=True)
@@ -633,13 +611,41 @@ jobs:
                 "last_successful_shot":max(completed) if completed else 0,
                 "next_shot":next((n for n in range(1,len(scenes)+1) if n not in completed),None),
                 "provider_retry_count":provider_retry_count,
-                "fallback_mode":"local_motion_graphics" if use_local_fallback else "ltx_primary",
+                "fallback_mode":"NONE_LTX_ONLY",
                 "blocked_at_shot":blocked_at_shot,"last_error":(error or "")[:1200],
                 "updated_at_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}
               temporary=recovery_path.with_suffix(".json.tmp")
               temporary.write_text(json.dumps(state,indent=2),encoding="utf-8")
               os.replace(temporary,recovery_path)
+              # Persist provenance alongside every durable shot checkpoint, not
+              # only when the workflow reaches its final report or quota branch.
+              report=dict(prior_report)
+              report.update({
+                "status":status,"topic":topic,
+                "shots_generated":len(generation_records),
+                "completed_shots":sorted(set(completed)),
+                "shot_records":generation_records,
+                "blocked_at_shot":blocked_at_shot,
+                "error":(error or "")[:1200],
+                "human_review_required":True,
+                "publication_approval":False,
+              })
+              report_tmp=out/"production_report.json.tmp"
+              report_tmp.write_text(json.dumps(report,indent=2),encoding="utf-8")
+              os.replace(report_tmp,out/"production_report.json")
           save_recovery_state("RUNNING")
+
+          # Force genuinely different visual coverage and readable physical actions.
+          # The prior run repeatedly returned tight founder portraits despite six
+          # different scene descriptions, so composition is now explicit per shot.
+          camera_blocking = {
+              1: "Wide full-body establishing shot. Track backward as the founder walks through the lab doorway, crosses toward the central console and stops. Keep the lab architecture and blue holographic panels visible.",
+              2: "Medium over-the-shoulder three-quarter view. Keep the founder's upper body and a large workflow display in frame. He raises one hand and traces animated workflow nodes that light up in sequence.",
+              3: "Wide symmetrical composition with the founder physically between two separate holographic displays. Slide the camera laterally as he turns and gestures first to fixed automation, then to the AI-agent workflow.",
+              4: "Medium side-angle waist-up shot with a holographic results report in the foreground. Push the camera in as he reaches forward and taps a chart; the chart animates upward.",
+              5: "Over-the-shoulder two-shot. Keep both the founder and a visible client hologram in frame. The founder explains with open-hand gestures while the client projection responds.",
+              6: "Wide side-on two-shot with both upper bodies and arms visible. The founder extends his arm and completes a clear handshake with the client projection; make the contact and reaction readable.",
+          }
 
           for idx,(beat,visual) in enumerate(scenes,1):
               existing=shots/f"shot_{idx}.mp4"
@@ -663,75 +669,51 @@ jobs:
                   prior_record["duration_seconds"]=float(probe["format"]["duration"])
                   prior_record["video_codec"]=v["codec_name"]
                   prior_record["audio_codec"]=a["codec_name"]
-                  prior_record["continuity_input"]="restored checkpoint"
+                  # Preserve the original recorded input path; do not replace
+                  # historical continuity provenance with a generic restore label.
                   print(f"Keeping completed checkpoint shot {idx}; no regeneration.",flush=True)
                   continue
+              shot_input_frame=str(previous)
+              selected_worker=None
               motion=(f"One continuous animated anime feature-film shot, no cuts. {character} "
                 f"Shot direction: {visual} The story topic is {topic}. "
+                f"Required camera and blocking: {camera_blocking[idx]} "
+                "Do not repeat the previous shot's framing. Never use a face-only portrait or static centered talking-head composition. "
+                "Keep enough of the environment and the founder's body visible to read the specified action. "
                 "Preserve the exact same illustrated face, hair, facial hair, age and dark navy three-piece suit from the input image. "
-                "Show the specified action clearly from beginning to end; do not substitute generic walking or standing. "
+                "Show the specified physical action clearly from beginning to end; do not substitute generic walking or standing. "
                 "Use expressive but controlled anime acting, natural joint motion, readable hand gestures, stable character design, "
                 "purposeful camera movement and layered animated environmental motion. Render unmistakably as hand-drawn Japanese 2D/2.5D anime: "
                 "visible intentional ink linework, stylized anime facial proportions, simplified cel-shaded lighting, painterly illustrated backgrounds. "
                 "Every frame must look like a frame from an animated anime film, not live-action footage, not a photograph and not realistic CGI. "
                 "No photorealism, realistic skin pores, live-action appearance, text, captions, readable letters, logos, watermarks, face morphing or extra fingers.")
               print(f"Submitting shot {idx}/6: {beat}",flush=True)
-              shot_provider="Lightricks/LTX-2.5"
-              if use_local_fallback:
-                  result=generate_local_fallback_shot(motion,previous,idx)
-                  shot_provider="Local FFmpeg motion-graphic fallback"
-              else:
-                  for attempt in range(1,3):
-                      try:
-                          if client is None:
-                              client=Client("Lightricks/LTX-2.5",token=hf_token,httpx_kwargs={"timeout":1200})
-                          job=client.submit(motion,handle_file(str(previous)),512,768,4.0,42+idx,"conv",False,False,False,api_name="/run")
-                          result=job.result()
-                          break
-                      except Exception as exc:
-                          message=str(exc)
-                          lowered=message.casefold()
-                          quota_error=any(token in lowered for token in ("zerogpu","runs limit","quota","429","rate limit"))
-                          transient_error=quota_error or any(token in lowered for token in (
-                              "timeout","timed out","connection","temporarily","unavailable","502","503","504","gateway"
-                          ))
-                          if not transient_error:
-                              save_recovery_state("FAILED",blocked_at_shot=idx,error=message)
-                              raise
-                          provider_retry_count += 1
-                          if attempt<2 and not quota_error:
-                              print(f"LTX transient failure on shot {idx}, attempt {attempt}/2: {message[:300]}. Retrying once in 20 seconds.",flush=True)
-                              time.sleep(20)
-                              continue
-                          reason="quota/rate limit" if quota_error else "provider unavailable after bounded retry"
-                          from datetime import datetime, timedelta, timezone
-                          retry_minutes=360 if quota_error else 30
-                          # Respect the provider's explicit cooldown instead of assuming six hours.
-                          wait_match=re.search(r"try again in\s+(?:(\d+):)?(\d{1,2}):(\d{2})",message,flags=re.I)
-                          if quota_error and wait_match:
-                              wait_hours=int(wait_match.group(1) or 0)
-                              wait_minutes=int(wait_match.group(2))
-                              wait_seconds=int(wait_match.group(3))
-                              retry_after=datetime.now(timezone.utc)+timedelta(hours=wait_hours,minutes=wait_minutes,seconds=wait_seconds)+timedelta(minutes=5)
-                          else:
-                              retry_after=datetime.now(timezone.utc)+timedelta(minutes=retry_minutes)
-                          retry_after_text=retry_after.isoformat()
-                          save_recovery_state("WAITING_FOR_QUOTA",blocked_at_shot=idx,error=message)
-                          wait_report={
-                              "status":"WAITING_FOR_QUOTA","topic":topic,
-                              "retry_after_utc":retry_after_text,"blocked_at_shot":idx,
-                              "completed_shots":sorted(set(completed)),
-                              "shots_generated":len(generation_records),
-                              "shot_records":generation_records,
-                              "reason":reason,
-                              "error":message[:1200],"human_review_required":True,
-                              "publication_approval":False,
-                              "note":"No text-card fallback is permitted for cinematic production; completed shot checkpoints are preserved."
-                          }
-                          (out/"production_report.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
-                          (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
-                          print(f"LTX {reason}; preserving {len(completed)}/6 shots and deferring the run until {retry_after_text}.",flush=True)
-                          raise RuntimeError(f"LTX provider {reason}; no static-card fallback is allowed. Checkpoint preserved; retry after {retry_after_text}.")
+              shot_provider="huggingface"
+              shot_model="LTX-2.5"
+              if scheduler is None or scheduler_state is None:
+                  raise RuntimeError("Shot scheduler was not initialized for a missing LTX shot.")
+              dispatched=scheduler.generate_one(
+                  scheduler_state,scheduler_state_path,idx,motion,str(previous)
+              )
+              if dispatched is None:
+                  message=scheduler_state.last_error or "No eligible authorized worker remains."
+                  save_recovery_state("WAITING_FOR_ELIGIBLE_WORKER",blocked_at_shot=idx,error=message)
+                  wait_report={
+                      "status":"WAITING_FOR_ELIGIBLE_WORKER","topic":topic,
+                      "blocked_at_shot":idx,"completed_shots":sorted(set(completed)),
+                      "shots_generated":len(generation_records),"shot_records":generation_records,
+                      "unavailable_workers":scheduler_state.unavailable_workers,
+                      "worker_history":scheduler_state.worker_history,
+                      "reason":"All configured allocations are exhausted, unavailable, or lack credentials.",
+                      "error":message,"human_review_required":True,"publication_approval":False,
+                      "note":"Completed shot files and scheduler state are preserved. A new authorized allocation or quota reset is required before resuming."
+                  }
+                  (out/"production_report.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                  (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
+                  raise RuntimeError("No eligible authorized LTX worker remains; checkpoint preserved.")
+              raw_result,selected_worker=dispatched
+              print(f"Selected worker {selected_worker.worker_id} at {selected_worker.space}.",flush=True)
+              result=(raw_result["video_path"],None,raw_result.get("seed"),None)
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
               if isinstance(video_path,dict): video_path=video_path.get("path") or video_path.get("url")
@@ -749,7 +731,7 @@ jobs:
               a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
               if (v["width"],v["height"])!=(480,854): raise RuntimeError(f"Shot {idx} dimensions invalid: {v}")
               if not a:
-                  # Local motion-graphic fallback has no source audio; add a silent AAC bed
+                  # A provider may return a silent shot; add an AAC bed for uniform stream layout.
                   # so the common final mix can keep a continuous audio stream.
                   silent=shots/f"shot_{idx}_silent_audio.mp4"
                   subprocess.run(["ffmpeg","-y","-i",str(normalized),"-f","lavfi","-i","anullsrc=channel_layout=stereo:sample_rate=44100",
@@ -760,24 +742,46 @@ jobs:
                   probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json",str(normalized)],text=True))
                   v=next(s for s in probe["streams"] if s["codec_type"]=="video")
                   a=next((s for s in probe["streams"] if s["codec_type"]=="audio"),None)
-              if not a: raise RuntimeError(f"Shot {idx} lacks an audio stream after fallback handling.")
+              if not a: raise RuntimeError(f"Shot {idx} lacks an audio stream after silent-audio repair.")
               # Extract the final frame to condition the next shot: continuity bridge.
               next_ref=shots/f"shot_{idx}_last_frame.png"
               subprocess.run(["ffmpeg","-y","-sseof","-0.08","-i",str(normalized),"-frames:v","1",str(next_ref)],
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
               if not next_ref.exists() or next_ref.stat().st_size<1000: raise RuntimeError(f"Could not extract continuity frame from shot {idx}.")
               previous=next_ref
-              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_provider,
+              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_model,
+                "space":selected_worker.space,
                 "prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),"license_review_status":"UNVERIFIED",
                 "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
-                "audio_codec":a["codec_name"],"continuity_input":str(previous)})
+                "audio_codec":a["codec_name"],"continuity_input":shot_input_frame})
+              if selected_worker is not None:
+                  generation_records[-1]["worker_id"]=selected_worker.worker_id
+                  generation_records[-1]["allocation_id"]=selected_worker.allocation_id
+                  generation_records[-1]["allocation_group"]=selected_worker.allocation_group
+                  generation_records[-1]["space"]=selected_worker.space
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
+              # Persist the artifact files and provider/model/prompt provenance
+              # before marking the scheduler checkpoint complete. If the runner
+              # stops between these writes, the next run can rebuild scheduler
+              # state from the validated files and production report.
               save_recovery_state("RUNNING")
-              # Continue through the remaining scenes in this run; the quota guard
-              # switches to the configured fallback provider if LTX-2.5 is exhausted.
+              if selected_worker is not None:
+                  scheduler.checkpoint_shot(
+                      scheduler_state,scheduler_state_path,idx,
+                      {"artifact":str(normalized),"prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),
+                       "continuity_input":shot_input_frame,"continuity_output":str(next_ref)},
+                      selected_worker
+                  )
+              # Continue through remaining scenes only while an authorized LTX allocation is available.
 
+          continuity_args=["python","scripts/continuity_frame_qc.py","--output",str(out/"continuity_frame_qc_report.json")]
+          for shot_idx in range(1,7):
+              conditioning=ref_path if shot_idx==1 else shots/f"shot_{shot_idx-1}_last_frame.png"
+              continuity_args.extend(["--pair",str(shot_idx),str(conditioning),str(shots/f"shot_{shot_idx}.mp4")])
+          subprocess.run(continuity_args,check=True)
+          continuity_qc=json.loads((out/"continuity_frame_qc_report.json").read_text(encoding="utf-8"))
           save_recovery_state("SHOTS_COMPLETE")
           # Build a silent visual review master. Final narration is assembled only by
           # the separate private, consent-gated human-performance workflow.
@@ -792,10 +796,11 @@ jobs:
           narration_request={
             "schema_version":1,"topic":topic,"script":narration,
             "status":"WAITING_FOR_APPROVED_HUMAN_PERFORMANCE",
-            "requirements":{"source":"human performance recorded for this script",
-              "consent":"explicit authorization for recording, conversion, target voice use and publication",
+            "requirements":{"source":"human performance containing the approved script; the user's own voice may be used directly without conversion",
+              "consent":"explicit authorization for use of the source recording; any voice conversion, third-party target voice, and publication require separate explicit authorization",
+              "direct_recording_supported":True,"voice_conversion_optional":True,
               "tts_permitted":False,"synthetic_or_unconsented_voice_permitted":False},
-            "note":"Narration brief only. No synthesized or unapproved voice is generated or muxed."
+            "note":"Narration brief only. No synthesized or unapproved voice is generated or muxed. A voice sample is not accepted as narration unless its spoken content matches the approved script."
           }
           (out/"narration_request.json").write_text(json.dumps(narration_request,indent=2),encoding="utf-8")
           p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate","-of","json",str(visual_preview)],text=True))
@@ -810,6 +815,18 @@ jobs:
             "--output",str(out/"visual_qc_report.json"),"--contact-sheet",str(out/"visual_qc_contact_sheet.jpg")],
             check=True)
           visual_qc=json.loads((out/"visual_qc_report.json").read_text(encoding="utf-8"))
+          composition_args=["python","scripts/visual_composition_qc.py","--output",str(out/"visual_composition_qc_report.json")]
+          for shot_idx in range(1,7):
+              composition_args.extend(["--shot",str(shots/f"shot_{shot_idx}.mp4")])
+          subprocess.run(composition_args,check=True)
+          composition_qc=json.loads((out/"visual_composition_qc_report.json").read_text(encoding="utf-8"))
+          identity_args=["python","scripts/character_identity_qc.py","--reference",str(ref_path),
+            "--output",str(out/"character_identity_qc_report.json"),
+            "--contact-sheet",str(out/"character_identity_review_contact_sheet.jpg")]
+          for shot_idx in range(1,7):
+              identity_args.extend(["--shot",str(shots/f"shot_{shot_idx}.mp4")])
+          subprocess.run(identity_args,check=True)
+          identity_qc=json.loads((out/"character_identity_qc_report.json").read_text(encoding="utf-8"))
           actual_providers=sorted({str(x.get("provider","UNKNOWN")) for x in generation_records})
           model_label=" + ".join(actual_providers) if actual_providers else "UNKNOWN"
           report={"status":"WAITING_FOR_APPROVED_NARRATION","topic":topic,"model":model_label,
@@ -825,6 +842,15 @@ jobs:
             "fact_check_status":"HUMAN_REVIEW_REQUIRED","fact_check_checklist":research_brief.get("human_review_checklist",[]),
             "topic_lock":"script plan bound to exact normalized topic; stale or cross-topic plans are rejected",
             "visual_qc_status":visual_qc.get("status"),"visual_qc_warnings":visual_qc.get("warnings",[]),
+            "visual_composition_qc_status":composition_qc.get("status"),
+            "visual_composition_qc_warnings":composition_qc.get("warnings",[]),
+            "character_identity_qc_status":identity_qc.get("status"),
+            "character_identity_qc_warnings":identity_qc.get("warnings",[]),
+            "character_identity_human_review_required":True,
+            "continuity_frame_qc_status":continuity_qc.get("status"),
+            "continuity_frame_qc_warnings":continuity_qc.get("warnings",[]),
+            "continuity_frame_human_review_required":True,
+            "visual_composition_human_review_required":True,
             "publication_approval":False,
             "publication_blockers":["visual model/output rights review is incomplete","approved human narration and consent record are required","human factual and visual review is required"],
             "visual_review":"visual-only preview; mandatory human review; not a publishable Short"}
@@ -861,7 +887,45 @@ jobs:
               else:
                   missing.append(index)
           preview_valid=preview.is_file() and preview.stat().st_size>100_000
-          ready=preview_valid and not missing and report.get("status")=="WAITING_FOR_APPROVED_NARRATION"
+          composition_path=out/"visual_composition_qc_report.json"
+          try:
+              composition=json.loads(composition_path.read_text(encoding="utf-8")) if composition_path.is_file() else {}
+          except Exception as exc:
+              composition={"status":"COMPOSITION_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
+          identity_path=out/"character_identity_qc_report.json"
+          try:
+              identity=json.loads(identity_path.read_text(encoding="utf-8")) if identity_path.is_file() else {}
+          except Exception as exc:
+              identity={"status":"CHARACTER_IDENTITY_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
+          continuity_path=out/"continuity_frame_qc_report.json"
+          try:
+              continuity=json.loads(continuity_path.read_text(encoding="utf-8")) if continuity_path.is_file() else {}
+          except Exception as exc:
+              continuity={"status":"CONTINUITY_QC_REPORT_UNREADABLE","warnings":[repr(exc)]}
+          visual_path=out/"visual_qc_report.json"
+          try:
+              visual_qc=json.loads(visual_path.read_text(encoding="utf-8")) if visual_path.is_file() else {}
+          except Exception as exc:
+              visual_qc={"status":"VISUAL_QC_REPORT_UNREADABLE","hard_errors":[repr(exc)]}
+          visual_sheet=Path(visual_qc.get("contact_sheet",""))
+          visual_valid=(visual_qc.get("status") in ("VISUAL_WARNINGS_HUMAN_REVIEW_REQUIRED","VISUAL_SCREENING_PASSED_HUMAN_REVIEW_REQUIRED")
+              and len(visual_qc.get("videos",[]))==1
+              and not visual_qc.get("hard_errors")
+              and visual_sheet.is_file() and visual_sheet.stat().st_size>1000)
+          composition_valid=(composition.get("status") in ("COMPOSITION_DIVERSITY_FLAGGED","COMPOSITION_SCREEN_NO_OBVIOUS_FLAGS")
+              and composition.get("shot_count")==6
+              and composition.get("human_visual_review_required") is True)
+          continuity_valid=(continuity.get("status") in ("CONTINUITY_CHECK_FLAGGED","CONTINUITY_SIMILARITY_SCREEN_NO_OBVIOUS_FLAGS")
+              and continuity.get("pair_count")==6
+              and continuity.get("human_visual_review_required") is True)
+          identity_sheet=Path(identity.get("contact_sheet",""))
+          identity_valid=(identity.get("status")=="CHARACTER_IDENTITY_REVIEW_REQUIRED"
+              and identity.get("automated_identity_verification") is False
+              and len(identity.get("samples",[]))==18
+              and identity_sheet.is_file() and identity_sheet.stat().st_size>1000)
+          ready=(preview_valid and not missing and visual_valid and composition_valid
+              and continuity_valid and identity_valid
+              and report.get("status")=="WAITING_FOR_APPROVED_NARRATION")
           status={
               "schema_version":1,
               "artifact_class":"PRODUCTION_VIDEO_AND_EVIDENCE" if ready else "DIAGNOSTICS_ONLY",
@@ -871,8 +935,23 @@ jobs:
               "validated_shots":shot_records,
               "missing_or_too_small_shots":missing,
               "production_report_status":report.get("status","MISSING"),
+              "visual_qc_status":visual_qc.get("status","MISSING"),
+              "visual_qc_evidence_valid":bool(visual_valid),
+              "visual_qc_hard_errors":visual_qc.get("hard_errors",["Visual QC evidence is missing."]),
+              "visual_composition_evidence_valid":bool(composition_valid),
+              "continuity_frame_evidence_valid":bool(continuity_valid),
+              "character_identity_evidence_valid":bool(identity_valid),
+              "visual_composition_qc_status":composition.get("status","MISSING"),
+              "visual_composition_qc_warnings":composition.get("warnings",["Composition QC evidence is missing."]),
+              "visual_composition_human_review_required":True,
+              "continuity_frame_qc_status":continuity.get("status","MISSING"),
+              "continuity_frame_qc_warnings":continuity.get("warnings",["Continuity frame QC evidence is missing."]),
+              "continuity_frame_human_review_required":True,
+              "character_identity_qc_status":identity.get("status","MISSING"),
+              "character_identity_qc_warnings":identity.get("warnings",["Character identity review evidence is missing."]),
+              "character_identity_human_review_required":True,
               "publication_approval":False,
-              "note":"Artifact upload success is not proof of video generation. Only PRODUCTION_VIDEO_AND_EVIDENCE confirms a six-shot visual preview exists; narration, rights and human review remain separate gates."
+              "note":"Artifact upload success is not proof of video generation. PRODUCTION_VIDEO_AND_EVIDENCE requires six shot files, a visual preview, and complete visual, composition, continuity and 18-frame founder identity QC evidence. These are screening reports, not automatic approval; human inspection, narration, rights, factual review and publication approval remain separate gates."
           }
           out.mkdir(parents=True,exist_ok=True)
           (out/"artifact_status.json").write_text(json.dumps(status,indent=2),encoding="utf-8")
@@ -898,6 +977,8 @@ jobs:
             output/asset_generation_metadata.json
             output/asset_provenance.json
             output/recovery_state.json
+            output/shot_scheduler_state.json
+            output/worker_registry.json
             output/evaluation_history.jsonl
             output/evaluation_record.json
             output/improvement_candidates.json
@@ -905,6 +986,10 @@ jobs:
             output/script_quality_report.json
             output/visual_qc_report.json
             output/visual_qc_contact_sheet.jpg
+            output/visual_composition_qc_report.json
+            output/continuity_frame_qc_report.json
+            output/character_identity_qc_report.json
+            output/character_identity_review_contact_sheet.jpg
             output/topic.txt
             output/frame_*.jpg
           if-no-files-found: ignore
