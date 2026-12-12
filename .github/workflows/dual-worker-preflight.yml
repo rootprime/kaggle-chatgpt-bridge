@@ -1,0 +1,25 @@
+name: Dual LTX worker preflight (no inference)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LTX_WORKER_REGISTRY_JSON: ${{ secrets.LTX_WORKER_REGISTRY_JSON }}
+      LTX_TEAM_TOKEN_1: ${{ secrets.LTX_TEAM_TOKEN_1 }}
+      LTX_TEAM_TOKEN_2: ${{ secrets.LTX_TEAM_TOKEN_2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Hugging Face API client
+        run: python -m pip install --disable-pip-version-check huggingface_hub
+      - name: Validate both allocations without submitting inference
+        run: python scripts/worker_preflight.py
