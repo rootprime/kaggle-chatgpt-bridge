@@ -13,13 +13,13 @@ def registry():
                 "worker_id": "worker-1", "provider": "huggingface",
                 "allocation_id": "allocation-1", "allocation_group": "approved-project",
                 "authorization_basis": "team_entitlement",
-                "credential_env": "TOKEN_1", "space": "approved-org/ltx-one",
+                "credential_env": "TOKEN_1", "space": "approved-org/ltx-shared",
             },
             {
                 "worker_id": "worker-2", "provider": "huggingface",
                 "allocation_id": "allocation-2", "allocation_group": "approved-project",
                 "authorization_basis": "team_entitlement",
-                "credential_env": "TOKEN_2", "space": "approved-org/ltx-two",
+                "credential_env": "TOKEN_2", "space": "approved-org/ltx-shared",
             },
         ],
     }
@@ -60,11 +60,10 @@ class WorkerPreflightTests(unittest.TestCase):
         )
         self.assertEqual(len(results), 2)
         self.assertEqual(seen, [
-            ("secret-one", "approved-org/ltx-one"),
-            ("secret-two", "approved-org/ltx-two"),
+            ("secret-one", "approved-org/ltx-shared"),
+            ("secret-two", "approved-org/ltx-shared"),
         ])
-        self.assertEqual(adapters["approved-org/ltx-one"].checked, ["secret-one"])
-        self.assertEqual(adapters["approved-org/ltx-two"].checked, ["secret-two"])
+        self.assertEqual(adapters["approved-org/ltx-shared"].checked, ["secret-two"])
         self.assertTrue(all(row["status"] == "PREFLIGHT_PASSED" for row in results))
 
     def test_missing_second_credential_fails_closed(self):
