@@ -37,7 +37,7 @@ def sentence_redundancy(narration: str) -> list[dict]:
     """Flag repeated or near-repeated spoken sentences, not merely shared topic words."""
     sentences = [
         " ".join(re.findall(r"[a-z0-9]+", part.casefold()))
-        for part in re.split(r"(?<=[.!?])\\s+", narration)
+        for part in re.split(r"(?<=[.!?])\s+", narration)
     ]
     sentences = [part for part in sentences if len(part.split()) >= 5]
     findings = []
