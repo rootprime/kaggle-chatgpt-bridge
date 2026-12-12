@@ -121,6 +121,7 @@ jobs:
               --state "$STATE" \
               --receipt output/wan22_six_shot_receipt.json \
               --video-dir output \
+              --kernel-log diagnostics/kernel-log.txt \
               --output output/artifact_status.json
             cat output/artifact_status.json
             if ! python -c 'import json,sys; raise SystemExit(0 if json.load(open(sys.argv[1])).get("execution_verified") else 1)' output/artifact_status.json; then
