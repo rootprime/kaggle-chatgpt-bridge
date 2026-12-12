@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import re
+from difflib import SequenceMatcher
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -31,6 +32,30 @@ def similarity(left: str, right: str) -> float:
     return len(a & b) / len(a | b)
 
 
+
+def sentence_redundancy(narration: str) -> list[dict]:
+    """Flag repeated or near-repeated spoken sentences, not merely shared topic words."""
+    sentences = [
+        " ".join(re.findall(r"[a-z0-9]+", part.casefold()))
+        for part in re.split(r"(?<=[.!?])\\s+", narration)
+    ]
+    sentences = [part for part in sentences if len(part.split()) >= 5]
+    findings = []
+    for index, left in enumerate(sentences):
+        left_words = left.split()
+        for other_index, right in enumerate(sentences[index + 1:], index + 1):
+            right_words = right.split()
+            matcher = SequenceMatcher(a=left_words, b=right_words, autojunk=False)
+            ratio = matcher.ratio()
+            longest_shared_run = max((block.size for block in matcher.get_matching_blocks()), default=0)
+            if ratio >= 0.68 or longest_shared_run >= 7:
+                findings.append({
+                    "sentences": [index + 1, other_index + 1],
+                    "similarity": round(ratio, 3),
+                    "longest_shared_word_run": longest_shared_run,
+                })
+    return findings
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plan", required=True)
@@ -49,6 +74,9 @@ def main() -> int:
     word_count = len(narration.split())
     if not 40 <= word_count <= 58:
         errors.append(f"Narration has {word_count} words; required range is 40-58.")
+    repeated_sentences = sentence_redundancy(narration)
+    if repeated_sentences:
+        errors.append("Narration contains repeated or near-repeated sentences; rewrite the duplicated spoken idea.")
 
     scenes = plan.get("scenes")
     if not isinstance(scenes, list) or len(scenes) != 6:
@@ -107,6 +135,7 @@ def main() -> int:
         "publication_approval": False,
         "topic_exact_match": actual == requested,
         "narration_word_count": word_count,
+        "repeated_sentence_pairs": repeated_sentences,
         "scene_count": len(scenes),
         "research_source_count": len(sources),
         "research_source_domains": sorted(domains),
@@ -127,6 +156,7 @@ def main() -> int:
     print(json.dumps({
         "status": report["status"], "narration_words": word_count,
         "scenes": len(scenes), "source_domains": len(domains),
+        "repeated_sentence_pairs": repeated_sentences,
         "errors": errors, "output": str(output),
     }, indent=2))
     return 1 if errors else 0
