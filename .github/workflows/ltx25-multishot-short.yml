@@ -551,7 +551,7 @@ jobs:
               else:
                   raise SystemExit(
                       "LTX_WORKER_REGISTRY_JSON is required. Configure at least two "
-                      "independently authorized workers with distinct Hugging Face Space endpoints; "
+                      "independently authorized allocations with separate credentials; "
                       "single-token fallback is disabled."
                   )
               registry_path=out/"worker_registry.json"
