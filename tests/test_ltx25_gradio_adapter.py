@@ -52,6 +52,7 @@ class LTXAdapterTests(unittest.TestCase):
             return client
 
         adapter = LTX25GradioAdapter(
+            space="approved-team/ltx-worker-two",
             client_factory=factory,
             handle_file_fn=lambda path: "FILE:" + path,
             height=768,
@@ -66,7 +67,7 @@ class LTXAdapterTests(unittest.TestCase):
             768, 512, 4.0,
         ))
         self.assertEqual(kwargs, {"api_name": "/run"})
-        self.assertEqual(captured["client"][0], "Lightricks/LTX-2.5")
+        self.assertEqual(captured["client"][0], "approved-team/ltx-worker-two")
         self.assertEqual(captured["client"][1]["token"], "token")
 
     def test_provider_quota_error_is_classified(self):
