@@ -549,23 +549,19 @@ jobs:
                   except json.JSONDecodeError as exc:
                       raise SystemExit("LTX_WORKER_REGISTRY_JSON is not valid JSON: "+str(exc))
               else:
-                  if not os.environ.get("HF_TOKEN"):
-                      raise SystemExit("No worker registry or HF_TOKEN is configured; refusing unauthenticated ZeroGPU generation.")
-                  registry_payload={
-                      "schema_version":1,
-                      "workers":[{
-                          "worker_id":"hf-personal-default",
-                          "provider":"huggingface",
-                          "allocation_id":"hf-personal-default",
-                          "allocation_group":"personal",
-                          "authorization_basis":"personal_free_account",
-                          "credential_env":"HF_TOKEN",
-                          "space":"Lightricks/LTX-2.5"
-                      }]
-                  }
+                  raise SystemExit(
+                      "LTX_WORKER_REGISTRY_JSON is required. Configure at least two "
+                      "independently authorized workers with distinct Hugging Face Space endpoints; "
+                      "single-token fallback is disabled."
+                  )
               registry_path=out/"worker_registry.json"
               registry_path.write_text(json.dumps(registry_payload,indent=2),encoding="utf-8")
               workers=load_worker_registry(registry_path)
+              if len(workers) < 2:
+                  raise SystemExit("Dual-worker production requires at least two independently authorized allocations.")
+              missing_credentials=[w.credential_env for w in workers if not os.environ.get(w.credential_env)]
+              if missing_credentials:
+                  raise SystemExit("Missing worker credentials: "+", ".join(sorted(set(missing_credentials))))
               unsupported=[w.provider for w in workers if w.provider.casefold() not in ("huggingface","hf")]
               if unsupported:
                   raise SystemExit("This production adapter currently supports Hugging Face LTX workers only; unsupported providers: "+", ".join(sorted(set(unsupported))))
