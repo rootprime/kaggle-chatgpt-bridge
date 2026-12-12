@@ -46,12 +46,13 @@ class WorkerAllocation:
     allocation_group: str
     authorization_basis: str
     credential_env: str
+    space: str = "Lightricks/LTX-2.5"
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "WorkerAllocation":
         item = cls(**raw)
         if not all((item.worker_id, item.provider, item.allocation_id,
-                    item.allocation_group, item.credential_env)):
+                    item.allocation_group, item.credential_env, item.space)):
             raise ValueError("Worker allocation has a blank required field")
         if item.authorization_basis not in PERMITTED_BASES:
             raise ValueError(
@@ -73,6 +74,12 @@ def load_worker_registry(path: str | Path) -> list[WorkerAllocation]:
         raise ValueError("worker_id values must be unique")
     if len(allocations) != len(set(allocations)):
         raise ValueError("allocation_id values must be unique; duplicate credentials do not create capacity")
+    spaces = [worker.space.rstrip("/") for worker in workers]
+    if len(spaces) != len(set(spaces)):
+        raise ValueError(
+            "Each worker must target a distinct Hugging Face Space endpoint; "
+            "different tokens against one Space do not create an independent worker"
+        )
     personal_free = [worker for worker in workers
                      if worker.authorization_basis == "personal_free_account"]
     if len(personal_free) > 1:
