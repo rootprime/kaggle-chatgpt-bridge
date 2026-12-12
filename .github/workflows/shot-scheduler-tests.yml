@@ -44,3 +44,5 @@ jobs:
         run: python -m unittest discover -s tests -p "test_checkpoint_recovery.py" -v
       - name: Run LTX adapter tests
         run: python -m unittest discover -s tests -p "test_ltx25_gradio_adapter.py" -v
+      - name: Run worker preflight tests
+        run: python -m unittest discover -s tests -p "test_worker_preflight.py" -v
