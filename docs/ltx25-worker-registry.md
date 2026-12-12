@@ -78,5 +78,6 @@ separate approved Space deployment or investigate the Space-level limit; do
 not create extra personal Free accounts to bypass it.
 
 CI tests use fake adapters and do not submit GPU jobs. A live multi-worker
-failover test remains pending until the two provider-authorized allocations,
-credentials, and Space endpoints are configured.
+failover test remains pending until the two provider-authorized allocations
+and credentials are configured and both tokens can access their selected
+Space endpoint(s).
