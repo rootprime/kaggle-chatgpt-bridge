@@ -44,7 +44,7 @@ class WorkerPreflightTests(unittest.TestCase):
 
         def adapter_factory(space):
             adapter = FakeAdapter(space)
-            adapters[space] = adapter
+            adapters.setdefault(space, []).append(adapter)
             return adapter
 
         seen = []
@@ -63,7 +63,10 @@ class WorkerPreflightTests(unittest.TestCase):
             ("secret-one", "approved-org/ltx-shared"),
             ("secret-two", "approved-org/ltx-shared"),
         ])
-        self.assertEqual(adapters["approved-org/ltx-shared"].checked, ["secret-two"])
+        self.assertEqual(
+            [adapter.checked[0] for adapter in adapters["approved-org/ltx-shared"]],
+            ["secret-one", "secret-two"],
+        )
         self.assertTrue(all(row["status"] == "PREFLIGHT_PASSED" for row in results))
 
     def test_missing_second_credential_fails_closed(self):
