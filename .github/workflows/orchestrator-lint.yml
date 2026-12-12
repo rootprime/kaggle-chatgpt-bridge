@@ -29,6 +29,9 @@ on:
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
+      - 'scripts/worker_preflight.py'
+      - 'tests/test_worker_preflight.py'
+      - '.github/workflows/dual-worker-preflight.yml'
       - 'scripts/create_human_review_checklist.py'
   workflow_dispatch:
 
