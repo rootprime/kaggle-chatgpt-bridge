@@ -50,6 +50,25 @@ class ObserverStatusTests(unittest.TestCase):
         self.receipt.write_text(json.dumps(data))
         self.set_probe()
 
+    def test_terminal_gpu_unavailable_is_classified(self):
+        log = self.root / "kernel-log.txt"
+        log.write_text("RuntimeError: Kaggle GPU unavailable.", encoding="utf-8")
+        result = classify("TERMINAL", self.receipt, self.video_dir, log)
+        self.assertFalse(result["production_execution_verified"])
+        self.assertEqual(result["kernel_failure"]["code"], "GPU_UNAVAILABLE")
+
+    def test_terminal_missing_kaggle_credentials_is_classified(self):
+        log = self.root / "kernel-log.txt"
+        log.write_text("KAGGLE_USERNAME and KAGGLE_KEY must be configured", encoding="utf-8")
+        result = classify("TERMINAL", self.receipt, self.video_dir, log)
+        self.assertEqual(result["kernel_failure"]["code"], "CREDENTIALS_UNAVAILABLE")
+
+    def test_terminal_unknown_failure_remains_explicit(self):
+        log = self.root / "kernel-log.txt"
+        log.write_text("Unrecognized worker crash", encoding="utf-8")
+        result = classify("TERMINAL", self.receipt, self.video_dir, log)
+        self.assertEqual(result["kernel_failure"]["code"], "KERNEL_TERMINAL_UNCLASSIFIED")
+
     def test_complete_scheduler_state_without_receipt_is_not_verified(self):
         result = classify("COMPLETE", self.receipt, self.video_dir)
         self.assertFalse(result["production_execution_verified"])
