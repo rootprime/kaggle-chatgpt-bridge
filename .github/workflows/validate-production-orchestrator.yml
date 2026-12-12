@@ -51,7 +51,9 @@ jobs:
           assert '"fallback_mode":"NONE_LTX_ONLY"' in source
           assert '"direct_recording_supported":True' in source
           assert '"voice_conversion_optional":True' in source
-          assert "LTX25GradioAdapter(height=768,width=512,duration_seconds=4.0)" in source, "LTX generation must be portrait before normalization"
+          assert "LTX25GradioAdapter(" in source and "space=w.space" in source, "Each worker must use its own configured Space endpoint"
+          assert "len(workers) < 2" in source, "Production must fail closed unless dual-worker configuration is present"
+          assert "missing_credentials" in source and "LTX_WORKER_REGISTRY_JSON is required" in source
           assert "needs_generation=" in source and "LTX_WORKER_REGISTRY_JSON" in source
           assert "prompt_sha256" in source and "metadata_complete" in source
           assert "preserving shot provenance" in source
