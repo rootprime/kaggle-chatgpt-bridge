@@ -12,6 +12,7 @@ on:
       - 'scripts/visual_qc.py'
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
+      - 'tests/test_script_quality_gate.py'
       - 'scripts/create_human_review_checklist.py'
       - 'scripts/visual_qc.py'
   pull_request:
@@ -157,6 +158,8 @@ jobs:
           assert "human_review_checklist.md" in review_source
           assert "Publication automation is disabled" in review_source
           assert "duplicate_scene_pairs" in script_gate_source
+          assert "sentence_redundancy" in script_gate_source
+          assert "repeated_sentence_pairs" in script_gate_source
           assert "TEXT_ONLY_PATTERNS" in script_gate_source
           assert "1080x1920" in qc_source
           assert "TECHNICAL_QC_PASSED_HUMAN_REVIEW_REQUIRED" in qc_source
@@ -254,6 +257,8 @@ jobs:
               assert record["voice_publication_clearance"] is False
           print("PASS: evaluation history is persistent, idempotent per run, and emits evidence-backed improvement candidates.")
           PY
+          python -m py_compile scripts/script_quality_gate.py tests/test_script_quality_gate.py
+          python -m unittest discover -s tests -p "test_script_quality_gate.py" -v
           python - <<'PY'
           import json, subprocess, sys, tempfile
           from pathlib import Path
