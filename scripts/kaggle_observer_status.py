@@ -49,7 +49,7 @@ def inspect_mp4(path: Path) -> tuple[dict | None, str | None]:
         return None, f"ffprobe could not validate MP4: {exc}"
 
 
-def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
+def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: Path | None = None) -> dict:
     receipt = None
     receipt_error = None
     try:
@@ -58,6 +58,26 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
         receipt_error = "pipeline receipt missing"
     except (OSError, json.JSONDecodeError) as exc:
         receipt_error = f"pipeline receipt unreadable: {exc}"
+
+    kernel_failure = None
+    if kernel_log_path:
+        try:
+            log_text = kernel_log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            log_text = ""
+            kernel_failure = {"code": "KERNEL_LOG_UNREADABLE", "detail": str(exc)}
+        if log_text and kernel_failure is None:
+            patterns = [
+                ("GPU_UNAVAILABLE", "Kaggle GPU unavailable"),
+                ("CREDENTIALS_UNAVAILABLE", "KAGGLE_USERNAME and KAGGLE_KEY must be configured"),
+                ("CUDA_INITIALIZATION_FAILED", "CUDA initialization"),
+            ]
+            for code, phrase in patterns:
+                if phrase.casefold() in log_text.casefold():
+                    kernel_failure = {"code": code, "detail": phrase}
+                    break
+            if kernel_failure is None and state == "TERMINAL":
+                kernel_failure = {"code": "KERNEL_TERMINAL_UNCLASSIFIED", "detail": "Kernel entered terminal error/cancel state; inspect kernel log."}
 
     shot_count = receipt.get("shot_count") if isinstance(receipt, dict) else None
     if shot_count != 6:
@@ -112,6 +132,7 @@ def classify(state: str, receipt_path: Path, video_dir: Path) -> dict:
     return {
         "schema": "kaggle-observer-artifact-status-v2",
         "scheduler_state": state,
+        "kernel_failure": kernel_failure,
         "execution_verified": verified,
         "production_execution_verified": verified,
         "shot_count": shot_count,
@@ -133,8 +154,9 @@ def main() -> None:
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--video-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--kernel-log", type=Path)
     args = parser.parse_args()
-    result = classify(args.state, args.receipt, args.video_dir)
+    result = classify(args.state, args.receipt, args.video_dir, args.kernel_log)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
