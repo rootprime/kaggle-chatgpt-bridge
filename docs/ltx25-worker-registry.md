@@ -1,32 +1,28 @@
-# LTX-2.5 worker registry
+# LTX-2.5 dual-worker registry
 
-The production workflow now dispatches each missing shot through
+Production generation dispatches each missing shot through
 `scripts/shot_scheduler.py`. The scheduler persists worker availability,
-completed shots, and artifact provenance in `output/shot_scheduler_state.json`.
-A shot is marked complete only after FFmpeg normalization and final-frame
-extraction succeed.
+completed shots, and artifact provenance in
+`output/shot_scheduler_state.json`. A shot is marked complete only after
+normalization and final-frame extraction succeed.
 
-## Default single-worker setup
+## Required GitHub Actions secrets
 
-No new secret is required when the existing `HF_TOKEN` secret is present.
-The workflow creates a one-worker registry for that token automatically.
-This is the ordinary single-allocation path.
+Dual-worker production now fails closed unless all of the following secrets
+are configured:
 
-## Multiple authorized allocations
+- `LTX_WORKER_REGISTRY_JSON`: the JSON registry below.
+- `LTX_TEAM_TOKEN_1`: credential for worker 1.
+- `LTX_TEAM_TOKEN_2`: credential for worker 2.
 
-To configure failover, add these GitHub Actions repository secrets:
+The registry must contain at least two independently authorized allocations.
+Every worker must have its own credential environment variable and a distinct
+Hugging Face Space endpoint. Two tokens pointed at the same Space do not create
+an independent worker and are rejected. Use separately deployed/authorized
+LTX-2.5 Space endpoints that have their own approved capacity.
 
-- `LTX_WORKER_REGISTRY_JSON`: JSON registry described below.
-- `LTX_TEAM_TOKEN_1`: credential for the first independently authorized team/project allocation.
-- `LTX_TEAM_TOKEN_2`: credential for the second independently authorized team/project allocation.
-
-Only add credentials that the provider has authorized for this shared workload.
-A personal Free Hugging Face account is allowed as the single default allocation;
-multiple personal Free accounts are rejected and cannot be rotated to multiply
-individual free-tier quotas. Do not put token values in the registry or commit
-them to the repository.
-
-Example registry for two independently authorized project allocations:
+Example registry (replace the Space IDs and allocation identifiers with the
+actual authorized resources):
 
 ```json
 {
@@ -38,7 +34,8 @@ Example registry for two independently authorized project allocations:
       "allocation_id": "approved-project-allocation-1",
       "allocation_group": "approved-video-project",
       "authorization_basis": "team_entitlement",
-      "credential_env": "LTX_TEAM_TOKEN_1"
+      "credential_env": "LTX_TEAM_TOKEN_1",
+      "space": "YOUR_ORG/ltx-worker-1"
     },
     {
       "worker_id": "ltx-team-2",
@@ -46,26 +43,37 @@ Example registry for two independently authorized project allocations:
       "allocation_id": "approved-project-allocation-2",
       "allocation_group": "approved-video-project",
       "authorization_basis": "team_entitlement",
-      "credential_env": "LTX_TEAM_TOKEN_2"
+      "credential_env": "LTX_TEAM_TOKEN_2",
+      "space": "YOUR_ORG/ltx-worker-2"
     }
   ]
 }
 ```
 
-Use `enterprise_entitlement`, `paid_project_allocation`,
-`provider_approved_shared_allocation`, or `self_hosted` only when that
-description is factually accurate. `allocation_id` must identify a distinct
-authorized capacity allocation; two tokens for the same personal quota are not
-two allocations.
+Supported authorization bases are `team_entitlement`,
+`enterprise_entitlement`, `paid_project_allocation`,
+`provider_approved_shared_allocation`, and `self_hosted`. A single personal
+Free allocation remains supported by the generic scheduler for isolated use,
+but production dual-worker configuration must not rotate multiple personal
+Free accounts to multiply individual quotas. Never put token values in the
+registry or commit them to the repository.
 
-## Runtime behavior
+## Runtime and failover
 
-1. The scheduler checks each configured allocation's quota before submitting a shot.
-2. If an allocation is exhausted or has a bounded transient failure, it is marked unavailable for the current workflow attempt.
-3. The same unfinished shot is tried on the next eligible allocation.
-4. After a shot is normalized and its last frame is extracted, its artifact and worker provenance are checkpointed.
-5. A later workflow attempt restores completed shots and rechecks quota for the configured allocations.
+1. The scheduler checks each allocation's quota using that worker's own token.
+2. If a worker is quota-exhausted during preflight or generation, it is marked
+   unavailable for the current workflow attempt.
+3. The same unfinished shot is retried against the next eligible worker, using
+   the same previous-shot final frame as continuity input.
+4. Completed shots and their provenance are preserved; they are not regenerated.
+5. A later workflow attempt restores completed shots and rechecks both workers.
 
-The production workflow still uses LTX-2.5 for actual video inference. CI tests
-use fake adapters and do not submit GPU jobs. A live multi-allocation failover
-test remains pending until provider-authorized allocations are configured.
+The quota API preflight is account-scoped, while a Gradio Space can also reject
+requests due to its own run limit. Therefore each worker must have a distinct
+Space endpoint as well as a distinct authorized credential/allocation. A green
+account quota preflight does not guarantee that the target Space will accept
+a generation request.
+
+CI tests use fake adapters and do not submit GPU jobs. A live multi-worker
+failover test remains pending until the two provider-authorized allocations,
+credentials, and Space endpoints are configured.
