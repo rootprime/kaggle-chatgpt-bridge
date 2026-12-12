@@ -30,7 +30,7 @@ def allocation(worker_id, allocation_id, env_name):
     return WorkerAllocation(
         worker_id=worker_id, provider="test", allocation_id=allocation_id,
         allocation_group="approved-project", authorization_basis="self_hosted",
-        credential_env=env_name,
+        credential_env=env_name, space=f"test-space/{worker_id}",
     )
 
 
@@ -45,17 +45,40 @@ class SchedulerTests(unittest.TestCase):
                         "worker_id": "w1", "provider": "huggingface",
                         "allocation_id": "personal-1", "allocation_group": "personal",
                         "authorization_basis": "personal_free_account",
-                        "credential_env": "HF_TOKEN_1",
+                        "credential_env": "HF_TOKEN_1", "space": "team/worker-one",
                     },
                     {
                         "worker_id": "w2", "provider": "huggingface",
                         "allocation_id": "personal-2", "allocation_group": "personal",
                         "authorization_basis": "personal_free_account",
-                        "credential_env": "HF_TOKEN_2",
+                        "credential_env": "HF_TOKEN_2", "space": "team/worker-two",
                     },
                 ],
             }))
             with self.assertRaises(ValueError):
+                load_worker_registry(path)
+
+    def test_registry_rejects_two_workers_pointing_at_the_same_space(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workers.json"
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "workers": [
+                    {
+                        "worker_id": "w1", "provider": "huggingface",
+                        "allocation_id": "project-1", "allocation_group": "approved-project",
+                        "authorization_basis": "paid_project_allocation",
+                        "credential_env": "TOKEN_1", "space": "team/shared-space",
+                    },
+                    {
+                        "worker_id": "w2", "provider": "huggingface",
+                        "allocation_id": "project-2", "allocation_group": "approved-project",
+                        "authorization_basis": "paid_project_allocation",
+                        "credential_env": "TOKEN_2", "space": "team/shared-space",
+                    },
+                ],
+            }))
+            with self.assertRaisesRegex(ValueError, "distinct Hugging Face Space"):
                 load_worker_registry(path)
 
     def test_scheduler_rejects_duplicate_credentials_for_multiple_workers(self):
@@ -76,7 +99,7 @@ class SchedulerTests(unittest.TestCase):
                     "worker_id": "w1", "provider": "huggingface",
                     "allocation_id": "personal-1", "allocation_group": "personal",
                     "authorization_basis": "personal_free_account",
-                    "credential_env": "HF_TOKEN_1",
+                    "credential_env": "HF_TOKEN_1", "space": "team/worker-one",
                 }],
             }))
             self.assertEqual(len(load_worker_registry(path)), 1)
