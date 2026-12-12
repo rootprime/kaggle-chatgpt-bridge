@@ -282,6 +282,7 @@ class ShotScheduler:
             "worker_id": worker.worker_id,
             "allocation_id": worker.allocation_id,
             "provider": worker.provider,
+            "space": worker.space,
         })
         state.shot_records = [
             item for item in state.shot_records
