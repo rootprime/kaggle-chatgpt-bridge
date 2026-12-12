@@ -688,7 +688,8 @@ jobs:
                 "Every frame must look like a frame from an animated anime film, not live-action footage, not a photograph and not realistic CGI. "
                 "No photorealism, realistic skin pores, live-action appearance, text, captions, readable letters, logos, watermarks, face morphing or extra fingers.")
               print(f"Submitting shot {idx}/6: {beat}",flush=True)
-              shot_provider="Lightricks/LTX-2.5"
+              shot_provider="huggingface"
+              shot_model="LTX-2.5"
               if scheduler is None or scheduler_state is None:
                   raise RuntimeError("Shot scheduler was not initialized for a missing LTX shot.")
               dispatched=scheduler.generate_one(
@@ -711,6 +712,7 @@ jobs:
                   (out/"quota_wait.json").write_text(json.dumps(wait_report,indent=2),encoding="utf-8")
                   raise RuntimeError("No eligible authorized LTX worker remains; checkpoint preserved.")
               raw_result,selected_worker=dispatched
+              print(f"Selected worker {selected_worker.worker_id} at {selected_worker.space}.",flush=True)
               result=(raw_result["video_path"],None,raw_result.get("seed"),None)
               print("Shot provider:",shot_provider,"raw result:",repr(result)[:1200],flush=True)
               video_path=result[0] if isinstance(result,(tuple,list)) else result
@@ -747,7 +749,8 @@ jobs:
                 check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
               if not next_ref.exists() or next_ref.stat().st_size<1000: raise RuntimeError(f"Could not extract continuity frame from shot {idx}.")
               previous=next_ref
-              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_provider,
+              generation_records.append({"shot":idx,"beat":beat,"provider":shot_provider,"model":shot_model,
+                "space":selected_worker.space,
                 "prompt_sha256":hashlib.sha256(motion.encode("utf-8")).hexdigest(),"license_review_status":"UNVERIFIED",
                 "duration_seconds":float(probe["format"]["duration"]),"video_codec":v["codec_name"],
                 "audio_codec":a["codec_name"],"continuity_input":shot_input_frame})
@@ -755,6 +758,7 @@ jobs:
                   generation_records[-1]["worker_id"]=selected_worker.worker_id
                   generation_records[-1]["allocation_id"]=selected_worker.allocation_id
                   generation_records[-1]["allocation_group"]=selected_worker.allocation_group
+                  generation_records[-1]["space"]=selected_worker.space
               print(f"Shot {idx} generated and chained.",flush=True)
               completed.append(idx)
               new_generated += 1
