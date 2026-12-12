@@ -131,7 +131,8 @@ def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: P
     )
     return {
         "schema": "kaggle-observer-artifact-status-v2",
-        "scheduler_state": state,\n        "kernel_failure": kernel_failure,
+        "scheduler_state": state,
+        "kernel_failure": kernel_failure,
         "execution_verified": verified,
         "production_execution_verified": verified,
         "shot_count": shot_count,
@@ -152,7 +153,8 @@ def main() -> None:
     parser.add_argument("--state", required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--video-dir", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)\n    parser.add_argument("--kernel-log", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--kernel-log", type=Path)
     args = parser.parse_args()
     result = classify(args.state, args.receipt, args.video_dir, args.kernel_log)
     args.output.parent.mkdir(parents=True, exist_ok=True)
