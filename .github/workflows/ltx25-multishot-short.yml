@@ -304,6 +304,30 @@ jobs:
                   print("Recorded cooldown elapsed; proceeding to live Hugging Face quota preflight.")
           PY
 
+      - name: Revalidate restored narration before accepting a checkpoint
+        if: steps.restore_checkpoint.outputs.skip_production == 'true'
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          out = Path("output")
+          report_path = out / "production_report.json"
+          script_path = out / "script_plan.json"
+          report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+          if not script_path.is_file():
+              if report.get("status") == "WAITING_FOR_APPROVED_NARRATION":
+                  raise SystemExit("Complete visual checkpoint is missing its approved narration script.")
+              print("No restored narration script exists yet; production remains paused by its current checkpoint state.")
+          else:
+              subprocess.run([
+                  sys.executable, "scripts/script_quality_gate.py",
+                  "--plan", str(script_path),
+                  "--topic", __import__("os").environ["TOPIC"],
+                  "--output", "output/script_quality_report.json",
+              ], check=True)
+              print("Restored script revalidated; a stale earlier quality report cannot bypass current narration checks.")
+          PY
+
       - name: Research the exact topic before script generation
         if: steps.restore_checkpoint.outputs.skip_production != 'true'
         run: |
