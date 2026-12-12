@@ -64,7 +64,8 @@ jobs:
 
           preflight_path=Path(".github/workflows/dual-worker-preflight.yml")
           preflight=yaml.safe_load(preflight_path.read_text(encoding="utf-8"))
-          assert isinstance(preflight,dict) and "workflow_dispatch" in preflight
+          preflight_triggers=preflight.get("on",preflight.get(True,{})) if isinstance(preflight,dict) else {}
+          assert isinstance(preflight_triggers,dict) and "workflow_dispatch" in preflight_triggers
           assert "scripts/worker_preflight.py" in preflight_path.read_text(encoding="utf-8")
           preflight_script=Path("scripts/worker_preflight.py")
           compile(preflight_script.read_text(encoding="utf-8"),str(preflight_script),"exec")
