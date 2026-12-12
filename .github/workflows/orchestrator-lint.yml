@@ -13,6 +13,9 @@ on:
       - 'scripts/evaluation_ledger.py'
       - 'scripts/script_quality_gate.py'
       - 'tests/test_script_quality_gate.py'
+      - 'scripts/worker_preflight.py'
+      - 'tests/test_worker_preflight.py'
+      - '.github/workflows/dual-worker-preflight.yml'
       - 'scripts/create_human_review_checklist.py'
       - 'scripts/visual_qc.py'
   pull_request:
@@ -55,6 +58,14 @@ jobs:
           assert "Ignoring COMPLETE: no QUEUED/RUNNING/COMPILING state observed" in wan_text
           assert "within 5h45m" in wan_text, "Kaggle timeout must collect diagnostics rather than trust stale COMPLETE"
           print("PASS: Wan 2.2 workflow YAML parsed; queued Kaggle kernels have a bounded 30-minute wait and diagnostic collection.")
+
+          preflight_path=Path(".github/workflows/dual-worker-preflight.yml")
+          preflight=yaml.safe_load(preflight_path.read_text(encoding="utf-8"))
+          assert isinstance(preflight,dict) and "workflow_dispatch" in preflight
+          assert "scripts/worker_preflight.py" in preflight_path.read_text(encoding="utf-8")
+          preflight_script=Path("scripts/worker_preflight.py")
+          compile(preflight_script.read_text(encoding="utf-8"),str(preflight_script),"exec")
+          print("PASS: dual-worker preflight workflow parsed; no-inference validator compiles.")
 
           production_path=Path(".github/workflows/ltx25-multishot-short.yml")
           production=yaml.safe_load(production_path.read_text(encoding="utf-8"))
