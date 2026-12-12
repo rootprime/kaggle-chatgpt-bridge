@@ -16,10 +16,12 @@ are configured:
 - `LTX_TEAM_TOKEN_2`: credential for worker 2.
 
 The registry must contain at least two independently authorized allocations.
-Every worker must have its own credential environment variable and a distinct
-Hugging Face Space endpoint. Two tokens pointed at the same Space do not create
-an independent worker and are rejected. Use separately deployed/authorized
-LTX-2.5 Space endpoints that have their own approved capacity.
+Every worker must have its own credential environment variable, unique
+allocation ID, and separately provisioned quota entitlement. The `space`
+field identifies the Gradio endpoint; workers may share one Space when the
+provider applies quota independently to each credential, or use separate
+Space deployments when endpoint-level limits require that. A second endpoint
+does not itself create quota: the independent authorized allocation does.
 
 Example registry (replace the Space IDs and allocation identifiers with the
 actual authorized resources):
@@ -69,10 +71,11 @@ registry or commit them to the repository.
 5. A later workflow attempt restores completed shots and rechecks both workers.
 
 The quota API preflight is account-scoped, while a Gradio Space can also reject
-requests due to its own run limit. Therefore each worker must have a distinct
-Space endpoint as well as a distinct authorized credential/allocation. A green
-account quota preflight does not guarantee that the target Space will accept
-a generation request.
+requests due to its own run limit. A green account quota preflight does not
+guarantee that the target Space will accept a generation request. If a shared
+Space rejects a second independently authorized credential as well, use a
+separate approved Space deployment or investigate the Space-level limit; do
+not create extra personal Free accounts to bypass it.
 
 CI tests use fake adapters and do not submit GPU jobs. A live multi-worker
 failover test remains pending until the two provider-authorized allocations,
