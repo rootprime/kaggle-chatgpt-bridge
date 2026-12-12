@@ -104,6 +104,29 @@ class SchedulerTests(unittest.TestCase):
             }))
             self.assertEqual(len(load_worker_registry(path)), 1)
 
+    def test_preflight_quota_exhaustion_routes_same_shot_and_frame_to_worker_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workers = [allocation("w1", "project-a", "TOKEN_A"),
+                       allocation("w2", "project-b", "TOKEN_B")]
+            first = FakeAdapter(quota=0)
+            second = FakeAdapter()
+            scheduler = ShotScheduler(
+                workers, {"w1": first, "w2": second},
+                {"TOKEN_A": "secret-a", "TOKEN_B": "secret-b"},
+            )
+            state = JobState(job_id="preflight-failover", topic="topic", total_shots=3,
+                             completed_shots=[1, 2])
+            path = Path(tmp) / "state.json"
+            raw, selected = scheduler.generate_one(
+                state, path, 3, "prompt-3", "shot_2_last_frame.png"
+            )
+            self.assertEqual(raw["path"], "/artifacts/shot-3.mp4")
+            self.assertEqual(selected.worker_id, "w2")
+            self.assertEqual(first.calls, [])
+            self.assertEqual(second.calls, [(3, "prompt-3", "shot_2_last_frame.png", "secret-b")])
+            self.assertEqual(state.completed_shots, [1, 2])
+            self.assertEqual(state.unavailable_workers, ["w1"])
+
     def test_quota_failure_fails_over_and_preserves_completed_shots(self):
         with tempfile.TemporaryDirectory() as tmp:
             workers = [allocation("w1", "project-a", "TOKEN_A"),
