@@ -58,7 +58,7 @@ class SchedulerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_worker_registry(path)
 
-    def test_registry_rejects_two_workers_pointing_at_the_same_space(self):
+    def test_registry_allows_independent_allocations_to_share_a_space(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "workers.json"
             path.write_text(json.dumps({
@@ -68,18 +68,19 @@ class SchedulerTests(unittest.TestCase):
                         "worker_id": "w1", "provider": "huggingface",
                         "allocation_id": "project-1", "allocation_group": "approved-project",
                         "authorization_basis": "paid_project_allocation",
-                        "credential_env": "TOKEN_1", "space": "team/shared-space",
+                        "credential_env": "TOKEN_1", "space": "team/shared-ltx-space",
                     },
                     {
                         "worker_id": "w2", "provider": "huggingface",
                         "allocation_id": "project-2", "allocation_group": "approved-project",
                         "authorization_basis": "paid_project_allocation",
-                        "credential_env": "TOKEN_2", "space": "team/shared-space",
+                        "credential_env": "TOKEN_2", "space": "team/shared-ltx-space",
                     },
                 ],
             }))
-            with self.assertRaisesRegex(ValueError, "distinct Hugging Face Space"):
-                load_worker_registry(path)
+            workers = load_worker_registry(path)
+            self.assertEqual(len(workers), 2)
+            self.assertEqual(workers[0].space, workers[1].space)
 
     def test_scheduler_rejects_duplicate_credentials_for_multiple_workers(self):
         workers = [allocation("w1", "project-a", "TOKEN_A"),
