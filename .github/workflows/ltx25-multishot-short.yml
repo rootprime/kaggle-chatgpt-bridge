@@ -482,6 +482,10 @@ jobs:
               if not scene.get("beat") or not scene.get("visual"):
                   raise RuntimeError("A generated scene is missing its beat or visual direction.")
           script_path.write_text(json.dumps(script_plan,indent=2),encoding="utf-8")
+          subprocess.run([sys.executable,"scripts/repair_script_narration.py",
+            "--plan",str(script_path),"--topic",topic,
+            "--report","output/narration_repair_report.json"],check=True)
+          script_plan=json.loads(script_path.read_text(encoding="utf-8"))
           subprocess.run(["python","scripts/script_quality_gate.py","--plan",str(script_path),
             "--topic",topic,"--output","output/script_quality_report.json"],check=True)
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
@@ -1011,6 +1015,7 @@ jobs:
             output/improvement_candidates.json
             output/script_prompt.txt
             output/script_quality_report.json
+            output/narration_repair_report.json
             output/visual_qc_report.json
             output/visual_qc_contact_sheet.jpg
             output/visual_composition_qc_report.json
