@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   produce-multishot:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]')) || (github.event_name == 'issue_comment' && github.event.action == 'created' && contains(github.event.comment.body, '/regenerate') && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.action == 'opened' && (startsWith(github.event.issue.title, '[LTX25 MULTISHOT]') || startsWith(github.event.issue.title, '[LTX25 FIRST SHOT]'))) || (github.event_name == 'issue_comment' && github.event.action == 'created' && contains(github.event.comment.body, '/regenerate') && startsWith(github.event.issue.title, '[LTX25 MULTISHOT]'))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -47,6 +47,7 @@ jobs:
       CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
       FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' }}
+      FIRST_SHOT_ONLY: ${{ startsWith(github.event.issue.title, '[LTX25 FIRST SHOT]') }}
 
     steps:
       - name: Checkout production code and QC scripts
@@ -57,8 +58,10 @@ jobs:
           python - <<'PY'
           import os, re
           raw=os.environ.get("TOPIC","").replace("\\n"," ").strip()
-          if raw.startswith("[LTX25 MULTISHOT]"):
-              raw=raw[len("[LTX25 MULTISHOT]"):].strip().lstrip(":").strip()
+          for prefix in ("[LTX25 FIRST SHOT]", "[LTX25 MULTISHOT]"):
+              if raw.startswith(prefix):
+                  raw=raw[len(prefix):].strip().lstrip(":").strip()
+                  break
           if raw.startswith("RUN_LTX25:"):
               raw=raw[len("RUN_LTX25:"):].strip()
           raw=re.split(r"\s+[—–-]\s*(?:retry|rerun|resume|quota(?:\s+retry)?|after\s+(?:agnes|quota)|launch\s+production|extended\s+queue\s+attempt|research-grounded\s+six-shot\s+production|cinematic\s+regeneration(?:\s+retry)?).*$",raw,flags=re.I,maxsplit=1)[0]
@@ -90,8 +93,11 @@ jobs:
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
           requested=normalize_topic(os.environ.get("TOPIC",""))
           force_regenerate=os.environ.get("FORCE_REGENERATE","false").lower()=="true"
+          first_shot_only=os.environ.get("FIRST_SHOT_ONLY","false").lower()=="true"
           if force_regenerate:
               print("Forced regeneration enabled: prior video shot checkpoints will not be restored.")
+          if first_shot_only:
+              print("Single-shot approval mode: old shot artifacts will not be restored or reused.")
           headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}
           base=f"https://api.github.com/repos/{repo}"
           runs=requests.get(f"{base}/actions/workflows/ltx25-multishot-short.yml/runs?per_page=50",headers=headers,timeout=30)
@@ -132,7 +138,7 @@ jobs:
                           if report and report.get("status")=="WAITING_FOR_QUOTA" and created>=latest_aux_time:
                               latest_aux=(archive,report,checkpoint_topic)
                               latest_aux_time=created
-                          if not force_regenerate:
+                          if not force_regenerate and not first_shot_only:
                               metadata_complete=has_complete_shot_provenance(report,shot_count)
                               if shot_count and not metadata_complete:
                                   print(f"Rejecting checkpoint {art.get('id')}: existing shots lack provider/model/prompt provenance; regenerate instead of relabeling unknown assets.")
@@ -647,7 +653,8 @@ jobs:
               6: "Wide side-on two-shot with both upper bodies and arms visible. The founder extends his arm and completes a clear handshake with the client projection; make the contact and reaction readable.",
           }
 
-          for idx,(beat,visual) in enumerate(scenes,1):
+          generation_scenes = scenes[:1] if os.environ.get("FIRST_SHOT_ONLY","false").lower()=="true" else scenes
+          for idx,(beat,visual) in enumerate(generation_scenes,1):
               existing=shots/f"shot_{idx}.mp4"
               if idx in completed:
                   probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration:stream=codec_type,codec_name,width,height","-of","json",str(existing)],text=True))
@@ -775,6 +782,25 @@ jobs:
                       selected_worker
                   )
               # Continue through remaining scenes only while an authorized LTX allocation is available.
+
+          if os.environ.get("FIRST_SHOT_ONLY","false").lower()=="true":
+              first_shot=shots/"shot_1.mp4"
+              first_frame=shots/"shot_1_last_frame.png"
+              first_record=next((row for row in generation_records if isinstance(row,dict) and int(row.get("shot",0))==1),None)
+              if not first_shot.is_file() or not first_frame.is_file() or not first_record:
+                  raise RuntimeError("Single-shot mode did not produce a complete, provenance-backed first shot.")
+              first_preview=out/"first_shot_preview.mp4"
+              shutil.copyfile(first_shot,first_preview)
+              save_recovery_state("FIRST_SHOT_COMPLETE")
+              report=json.loads((out/"production_report.json").read_text(encoding="utf-8"))
+              report.update({"status":"FIRST_SHOT_COMPLETE","shots_generated":1,"completed_shots":[1],
+                "first_shot_preview":"first_shot_preview.mp4","dimensions":"480x854",
+                "audio_status":"PROVIDER_AUDIO_UNVERIFIED; NO NARRATION MUXED",
+                "publication_approval":False,
+                "note":"Only the explicitly approved first LTX-2.5 shot was generated. Five remaining shots were not submitted. Continue the six-shot workflow separately after reviewing this checkpoint."})
+              (out/"production_report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+              print(json.dumps(report,indent=2))
+              raise SystemExit(0)
 
           continuity_args=["python","scripts/continuity_frame_qc.py","--output",str(out/"continuity_frame_qc_report.json")]
           for shot_idx in range(1,7):
@@ -964,6 +990,7 @@ jobs:
           name: ltx25-multishot-short
           path: |
             output/visual_preview.mp4
+            output/first_shot_preview.mp4
             output/artifact_status.json
             output/character_reference.png
             output/shots/*
