@@ -2,7 +2,9 @@
 """Classify Kaggle observer evidence without trusting stale COMPLETE scheduler state."""
 import argparse
 import json
+import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -49,7 +51,7 @@ def inspect_mp4(path: Path) -> tuple[dict | None, str | None]:
         return None, f"ffprobe could not validate MP4: {exc}"
 
 
-def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: Path | None = None) -> dict:
+def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: Path | None = None, observed_at: str | None = None) -> dict:
     receipt = None
     receipt_error = None
     try:
@@ -60,12 +62,26 @@ def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: P
         receipt_error = f"pipeline receipt unreadable: {exc}"
 
     kernel_failure = None
+    kernel_finished_utc = None
+    kernel_log_age_seconds = None
+    stale_kernel_log = False
     if kernel_log_path:
         try:
             log_text = kernel_log_path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             log_text = ""
             kernel_failure = {"code": "KERNEL_LOG_UNREADABLE", "detail": str(exc)}
+        finished_match = re.search(r'finished_utc\\?"\\s*:\\s*\\?"([^"\\\\]+)', log_text)
+        if finished_match:
+            kernel_finished_utc = finished_match.group(1)
+            if observed_at:
+                try:
+                    finished = datetime.fromisoformat(kernel_finished_utc.replace("Z", "+00:00"))
+                    observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+                    kernel_log_age_seconds = max(0, int((observed - finished).total_seconds()))
+                    stale_kernel_log = kernel_log_age_seconds > 900
+                except ValueError:
+                    kernel_failure = {"code": "KERNEL_FINISH_TIME_UNPARSEABLE", "detail": kernel_finished_utc}
         if log_text and kernel_failure is None:
             patterns = [
                 ("GPU_UNAVAILABLE", "Kaggle GPU unavailable"),
@@ -133,6 +149,9 @@ def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: P
         "schema": "kaggle-observer-artifact-status-v2",
         "scheduler_state": state,
         "kernel_failure": kernel_failure,
+        "kernel_finished_utc": kernel_finished_utc,
+        "kernel_log_age_seconds": kernel_log_age_seconds,
+        "stale_kernel_log": stale_kernel_log,
         "execution_verified": verified,
         "production_execution_verified": verified,
         "shot_count": shot_count,
@@ -155,8 +174,9 @@ def main() -> None:
     parser.add_argument("--video-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--kernel-log", type=Path)
+    parser.add_argument("--observed-at")
     args = parser.parse_args()
-    result = classify(args.state, args.receipt, args.video_dir, args.kernel_log)
+    result = classify(args.state, args.receipt, args.video_dir, args.kernel_log, args.observed_at)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
