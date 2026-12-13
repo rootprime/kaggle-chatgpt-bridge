@@ -50,6 +50,20 @@ class ObserverStatusTests(unittest.TestCase):
         self.receipt.write_text(json.dumps(data))
         self.set_probe()
 
+    def test_old_kernel_finish_time_is_flagged_stale(self):
+        log = self.root / "kernel-log.txt"
+        log.write_text('{"finished_utc": "2026-12-12T01:38:30.938685+00:00"}', encoding="utf-8")
+        result = classify("TERMINAL", self.receipt, self.video_dir, log, "2026-12-12T17:54:39+00:00")
+        self.assertTrue(result["stale_kernel_log"])
+        self.assertGreater(result["kernel_log_age_seconds"], 900)
+
+    def test_recent_kernel_finish_time_is_not_flagged_stale(self):
+        log = self.root / "kernel-log.txt"
+        log.write_text('{"finished_utc": "2026-12-12T17:53:00+00:00"}', encoding="utf-8")
+        result = classify("TERMINAL", self.receipt, self.video_dir, log, "2026-12-12T17:54:39+00:00")
+        self.assertFalse(result["stale_kernel_log"])
+        self.assertLess(result["kernel_log_age_seconds"], 900)
+
     def test_terminal_gpu_unavailable_is_classified(self):
         log = self.root / "kernel-log.txt"
         log.write_text("RuntimeError: Kaggle GPU unavailable.", encoding="utf-8")
