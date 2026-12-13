@@ -71,7 +71,7 @@ def classify(state: str, receipt_path: Path, video_dir: Path, kernel_log_path: P
         except OSError as exc:
             log_text = ""
             kernel_failure = {"code": "KERNEL_LOG_UNREADABLE", "detail": str(exc)}
-        finished_match = re.search(r"finished_utc.{0,40}?(\\d{4}-\\d{2}-\\d{2}T[0-9:.+\\-]+Z?)", log_text)
+        finished_match = re.search(r"finished_utc.{0,40}?([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]+Z?)", log_text)
         if finished_match:
             kernel_finished_utc = finished_match.group(1)
             if observed_at:
