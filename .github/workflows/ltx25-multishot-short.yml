@@ -485,6 +485,7 @@ jobs:
           subprocess.run([sys.executable,"scripts/repair_script_narration.py",
             "--plan",str(script_path),"--topic",topic,
             "--report","output/narration_repair_report.json"],check=True)
+          script_plan=json.loads(script_path.read_text(encoding="utf-8"))
           subprocess.run(["python","scripts/script_quality_gate.py","--plan",str(script_path),
             "--topic",topic,"--output","output/script_quality_report.json"],check=True)
           scenes=[(scene["beat"],scene["visual"]) for scene in script_plan["scenes"]]
