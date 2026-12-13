@@ -134,6 +134,8 @@ jobs:
               --state "$STATE" \
               --receipt output/wan22_six_shot_receipt.json \
               --video-dir output \
+              --kernel-log diagnostics/kernel-log.txt \
+              --observed-at "${{ github.run_started_at }}" \
               --output output/artifact_status.json
           fi
           echo "Read-only observation finished."
