@@ -6,9 +6,16 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
+
+# Direct script execution puts scripts/ on sys.path, not the repository root.
+# Add the root so package-style imports work as a script and as a module.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from scripts.ltx25_gradio_adapter import LTX25GradioAdapter
 from scripts.shot_scheduler import ShotScheduler, load_worker_registry
@@ -72,13 +79,17 @@ def run_preflight(
 
 
 def main() -> int:
+    raw_registry = os.environ.get("LTX_WORKER_REGISTRY_JSON", "")
+    if not raw_registry.strip():
+        raise ValueError("LTX_WORKER_REGISTRY_JSON is missing.")
+
     from huggingface_hub import HfApi
 
     def read_space_info(token: str, space: str) -> Any:
         return HfApi(token=token).space_info(repo_id=space)
 
     results = run_preflight(
-        os.environ.get("LTX_WORKER_REGISTRY_JSON", ""),
+        raw_registry,
         os.environ,
         read_space_info,
     )

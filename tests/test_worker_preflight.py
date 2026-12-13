@@ -1,5 +1,10 @@
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from scripts.worker_preflight import run_preflight
@@ -39,6 +44,25 @@ class FakeAdapter:
 
 
 class WorkerPreflightTests(unittest.TestCase):
+    def test_direct_script_entrypoint_bootstraps_repository_import_path(self):
+        repository_root = Path(__file__).resolve().parents[1]
+        script = repository_root / "scripts" / "worker_preflight.py"
+        environment = os.environ.copy()
+        environment.pop("LTX_WORKER_REGISTRY_JSON", None)
+        environment.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as unrelated_cwd:
+            completed = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=unrelated_cwd,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("LTX_WORKER_REGISTRY_JSON is missing", completed.stderr)
+        self.assertNotIn("ModuleNotFoundError", completed.stderr)
+
     def test_checks_each_token_and_distinct_space_without_generation(self):
         adapters = {}
 
