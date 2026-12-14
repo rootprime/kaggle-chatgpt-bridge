@@ -6,6 +6,7 @@ from pathlib import Path
 from scripts.checkpoint_recovery import (
     contiguous_shot_count,
     has_complete_shot_provenance,
+    is_first_shot_checkpoint,
     normalize_topic,
     safe_extract_checkpoint,
     select_best_checkpoint,
@@ -53,6 +54,28 @@ class CheckpointRecoveryTests(unittest.TestCase):
         ]}
         self.assertFalse(has_complete_shot_provenance(incomplete, 1))
         self.assertFalse(has_complete_shot_provenance(None, 1))
+
+
+    def test_first_shot_checkpoint_is_explicitly_identified(self):
+        report = {
+            "status": "FIRST_SHOT_COMPLETE",
+            "shots_generated": 1,
+            "completed_shots": [1],
+            "shot_records": [{
+                "shot": 1,
+                "provider": "huggingface",
+                "model": "LTX-2.5",
+                "prompt_sha256": "prompt-1",
+            }],
+        }
+        self.assertTrue(is_first_shot_checkpoint(report, 1))
+        self.assertFalse(is_first_shot_checkpoint(report, 6))
+        self.assertFalse(is_first_shot_checkpoint({
+            **report, "status": "WAITING_FOR_APPROVED_NARRATION"
+        }, 1))
+        self.assertFalse(is_first_shot_checkpoint({
+            **report, "shot_records": []
+        }, 1))
 
     def test_checkpoint_selection_prefers_more_shots_then_newer_then_larger(self):
         older_complete = (4, "2026-12-10T10:00:00Z", 900, "older")
