@@ -35,6 +35,13 @@ class NarrationRepairTests(unittest.TestCase):
         )
         self.assertTrue(MODULE.repeated_pairs(text))
 
+    def test_repair_prompt_sets_word_count_safety_margin(self):
+        import inspect
+        source = inspect.getsource(MODULE.main)
+        self.assertIn("aim for 48-52 words", source)
+        self.assertIn("Count the words before returning JSON", source)
+        self.assertIn("remove a complete low-value sentence", source)
+
     def test_one_repair_changes_only_narration_and_passes(self):
         with tempfile.TemporaryDirectory() as directory:
             plan_path = Path(directory) / "plan.json"
