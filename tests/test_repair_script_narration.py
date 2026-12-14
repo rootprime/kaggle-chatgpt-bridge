@@ -64,6 +64,41 @@ class NarrationRepairTests(unittest.TestCase):
             self.assertEqual(report["status"], "REPAIRED")
             self.assertFalse(report["repeated_sentence_pairs_after"])
 
+    def test_short_first_repair_gets_one_bounded_retry(self):
+        short = FakeResponse()
+        short.json = lambda: {"choices": [{"message": {"content": json.dumps({
+            "narration": "Build an agent for one costly workflow. Integrate it with client tools, charge for setup and maintenance, and measure a pilot."
+        })}}]}
+        valid = FakeResponse()
+        with tempfile.TemporaryDirectory() as directory:
+            plan_path = Path(directory) / "plan.json"
+            report_path = Path(directory) / "repair.json"
+            plan = {
+                "topic": "Earn using AI agents in 2027",
+                "narration": (
+                    "Build and maintain AI agents for business workflows. "
+                    "The best approach depends on context, task complexity, risk, and human oversight. "
+                    "The right choice depends on context, task complexity, risk, and the human oversight required."
+                ),
+                "scenes": [{"beat": "Keep unchanged"}],
+                "research_sources": [{"url": "https://example.com"}],
+            }
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            with patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "test", "CLOUDFLARE_API_TOKEN": "test"}):
+                with patch.object(MODULE.requests, "post", side_effect=[short, valid]) as post:
+                    with patch("sys.argv", ["repair", "--plan", str(plan_path),
+                                            "--topic", plan["topic"], "--report", str(report_path)]):
+                        self.assertEqual(MODULE.main(), 0)
+                    self.assertEqual(post.call_count, 2)
+            repaired = json.loads(plan_path.read_text(encoding="utf-8"))
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["status"], "REPAIRED")
+            self.assertEqual(report["attempts"], 2)
+            self.assertGreaterEqual(report["word_count_after"], 40)
+            self.assertLessEqual(report["word_count_after"], 58)
+            self.assertFalse(report["repeated_sentence_pairs_after"])
+            self.assertEqual(repaired["scenes"], plan["scenes"])
+
 
 if __name__ == "__main__":
     unittest.main()
