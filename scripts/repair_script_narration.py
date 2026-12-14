@@ -65,9 +65,9 @@ def main() -> int:
         endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
         prompt = (
             "Rewrite this narration for a 24-second educational Short. Return ONLY a JSON object "
-            'with one key: "narration". The result must be 40-58 words, conversational, '
+            'with one key: "narration". The result MUST be 40-58 whitespace-separated words; aim for 48-52 words to leave a safety margin. Count the words before returning JSON. If over 58, remove a complete low-value sentence rather than exceeding the limit; if under 40, add one concrete useful detail. The result must be conversational, '
             "accurate, and directly about the exact topic. Preserve the original defensible meaning. "
-            "Every sentence must add a distinct piece of information; do not repeat or paraphrase "
+            "Return exactly one concise narration string and no commentary. Every sentence must add a distinct piece of information; do not repeat or paraphrase "
             "another sentence. Explain a practical AI-agent service model: choose one costly "
             "repetitive workflow, build and integrate a narrowly scoped agent, charge for setup "
             "and ongoing maintenance, and measure a pilot. Do not promise income or invent numbers. "
