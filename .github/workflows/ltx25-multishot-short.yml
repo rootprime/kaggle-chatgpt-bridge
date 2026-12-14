@@ -351,6 +351,7 @@ jobs:
           import requests, base64, numpy as np
           from PIL import Image
           from scripts.shot_scheduler import JobState, ShotScheduler, load_worker_registry
+          from scripts.checkpoint_recovery import restored_scheduler_records
           from scripts.ltx25_gradio_adapter import LTX25GradioAdapter
 
           import re
