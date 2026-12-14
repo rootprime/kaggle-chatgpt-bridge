@@ -48,6 +48,7 @@ jobs:
       TOPIC: ${{ github.event.inputs.topic || github.event.issue.title || 'Earn using AI agents in 2027' }}
       FORCE_REGENERATE: ${{ contains(github.event.issue.title, 'cinematic regeneration') || github.event.inputs.force_regenerate == 'true' }}
       FIRST_SHOT_ONLY: ${{ startsWith(github.event.issue.title, '[LTX25 FIRST SHOT]') }}
+      PREFER_FIRST_SHOT_CHECKPOINT: ${{ contains(github.event.issue.title, 'first-shot continuation') }}
 
     steps:
       - name: Checkout production code and QC scripts
@@ -89,11 +90,15 @@ jobs:
               normalize_topic, contiguous_shot_count,
               has_complete_shot_provenance, select_best_checkpoint,
               safe_extract_checkpoint, restored_scheduler_records,
+              is_first_shot_checkpoint,
           )
           repo=os.environ["GITHUB_REPOSITORY"]; token=os.environ["GH_TOKEN"]; current=os.environ["CURRENT_RUN_ID"]
           requested=normalize_topic(os.environ.get("TOPIC",""))
           force_regenerate=os.environ.get("FORCE_REGENERATE","false").lower()=="true"
           first_shot_only=os.environ.get("FIRST_SHOT_ONLY","false").lower()=="true"
+          prefer_first_shot=os.environ.get("PREFER_FIRST_SHOT_CHECKPOINT","false").lower()=="true"
+          if prefer_first_shot:
+              print("Continuation mode: only a validated FIRST_SHOT_COMPLETE checkpoint may be restored.")
           if force_regenerate:
               print("Forced regeneration enabled: prior video shot checkpoints will not be restored.")
           if first_shot_only:
@@ -135,6 +140,8 @@ jobs:
                           if report_member:
                               try: report=json.loads(z.read(report_member).decode("utf-8"))
                               except Exception: report=None
+                          if prefer_first_shot and not is_first_shot_checkpoint(report,shot_count):
+                              continue
                           if report and report.get("status")=="WAITING_FOR_QUOTA" and created>=latest_aux_time:
                               latest_aux=(archive,report,checkpoint_topic)
                               latest_aux_time=created
