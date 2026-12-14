@@ -87,6 +87,18 @@ def restored_scheduler_records(
     return restored
 
 
+def is_first_shot_checkpoint(report: Any, shot_count: int) -> bool:
+    """Return true only for the explicitly completed one-shot production checkpoint."""
+    return (
+        shot_count == 1
+        and isinstance(report, dict)
+        and report.get("status") == "FIRST_SHOT_COMPLETE"
+        and report.get("shots_generated") == 1
+        and report.get("completed_shots") == [1]
+        and has_complete_shot_provenance(report, 1)
+    )
+
+
 def select_best_checkpoint(candidates: list[tuple]) -> tuple | None:
     """Candidate tuple order remains (shot_count, created_at, size, ...)."""
     return max(candidates, key=lambda item: (item[0], item[1], item[2])) if candidates else None
