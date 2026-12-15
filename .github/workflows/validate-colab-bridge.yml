@@ -1,0 +1,37 @@
+name: Validate Colab worker bridge
+on:
+  pull_request:
+    paths:
+      - "colab/**"
+      - "tests/test_colab_worker_state.py"
+      - ".github/workflows/validate-colab-bridge.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Compile worker and validate notebook JSON
+        run: |
+          python -m py_compile colab/colab_worker.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("colab/colab_github_worker.ipynb")
+          nb=json.loads(p.read_text())
+          assert nb.get("nbformat")==4
+          assert len([c for c in nb["cells"] if c["cell_type"]=="code"])>=3
+          worker=Path("colab/colab_worker.py").read_text()
+          assert "rootprime/Audio" in worker
+          assert 'userdata.get("GH_TOKEN")' in worker
+          assert "Wan-AI/Wan2.1-T2V-1.3B-Diffusers" in worker
+          assert "COLAB_DONE" in worker and "COLAB_FAILED" in worker
+          print("Colab bridge static validation PASS")
+          PY
+      - name: Test worker state-marker trust and lease expiry
+        run: python -m unittest discover -s tests -p "test_colab_worker_state.py" -v
