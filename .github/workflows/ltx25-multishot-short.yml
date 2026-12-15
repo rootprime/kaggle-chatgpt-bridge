@@ -967,7 +967,14 @@ jobs:
           status={
               "schema_version":1,
               "artifact_class":"PRODUCTION_VIDEO_AND_EVIDENCE" if ready else "DIAGNOSTICS_ONLY",
+              # Legacy flag means silent visual-review package passed screening, not publishability.
               "production_video_ready":bool(ready),
+              "visual_review_package_ready":bool(ready),
+              "final_narrated_video_ready":False,
+              "final_video_path":None,
+              "final_video_exists":False,
+              "narration_status":report.get("status","MISSING"),
+              "publication_approval":False,
               "visual_preview":{"path":str(preview),"exists":preview.is_file(),"bytes":preview.stat().st_size if preview.is_file() else 0},
               "expected_shots":6,
               "validated_shots":shot_records,
