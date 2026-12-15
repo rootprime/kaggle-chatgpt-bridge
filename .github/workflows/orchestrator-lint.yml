@@ -98,6 +98,7 @@ jobs:
               compile(textwrap.dedent(source),f"{production_path}:{step.get('name','step')}","exec")
               checked+=1
           assert checked>=2, f"Expected to compile both embedded production Python scripts; found {checked}"
+          production_text=production_path.read_text(encoding="utf-8")
           assert '"visual_review_package_ready":bool(ready)' in production_text
           assert '"final_narrated_video_ready":False' in production_text
           assert '"final_video_exists":False' in production_text
