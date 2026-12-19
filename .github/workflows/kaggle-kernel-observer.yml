@@ -2,8 +2,6 @@ name: Kaggle Kernel Read-only Observer
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "*/15 * * * *"
   issues:
     types: [opened]
 
