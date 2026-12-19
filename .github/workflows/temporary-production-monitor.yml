@@ -1,8 +1,6 @@
 name: Temporary production monitor
 
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
   issues:
     types: [opened]
