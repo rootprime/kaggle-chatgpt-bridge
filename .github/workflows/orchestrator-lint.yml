@@ -98,6 +98,12 @@ jobs:
               compile(textwrap.dedent(source),f"{production_path}:{step.get('name','step')}","exec")
               checked+=1
           assert checked>=2, f"Expected to compile both embedded production Python scripts; found {checked}"
+          production_text=production_path.read_text(encoding="utf-8")
+          assert '"visual_review_package_ready":bool(ready)' in production_text
+          assert '"final_narrated_video_ready":False' in production_text
+          assert '"final_video_exists":False' in production_text
+          assert '"publication_approval":False' in production_text
+          print("PASS: visual-review readiness is separate from final narrated-video and publication readiness.")
 
           package_path=Path(".github/workflows/package-final-shorts.yml")
           package_text=package_path.read_text(encoding="utf-8")
