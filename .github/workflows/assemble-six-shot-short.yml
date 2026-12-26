@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade requests numpy edge-tts
+          python -m pip install --upgrade requests numpy
 
       - name: Restore four preserved LTX shots and two Wan continuations
         run: |
