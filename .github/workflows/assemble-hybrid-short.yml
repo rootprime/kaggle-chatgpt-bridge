@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade requests numpy edge-tts
+          python -m pip install --upgrade requests numpy
 
       - name: Retrieve five-shot checkpoint and alternative final scene
         run: |
