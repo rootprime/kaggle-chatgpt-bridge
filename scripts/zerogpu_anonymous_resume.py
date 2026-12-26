@@ -555,6 +555,11 @@ def assemble(report: dict) -> None:
 
 
 def main() -> int:
+    raise RuntimeError(
+        "LEGACY_AUDIO_PATH_DISABLED: this workflow previously generated narration with Edge TTS. "
+        "It is blocked until a user-selected Kokoro narration artifact is wired in. "
+        "No Edge TTS fallback and no ZeroGPU shot generation are permitted from this legacy entry point."
+    )
     count, restore = restore_checkpoint()
     (OUT / "topic.txt").write_text(TOPIC + "\n", encoding="utf-8")
     report_path = OUT / "production_report.json"
