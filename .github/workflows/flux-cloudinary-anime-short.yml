@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade requests pillow numpy edge-tts
+          python -m pip install --upgrade requests pillow numpy
 
       - name: Verify Cloudflare inference budget
         run: |
@@ -135,7 +135,7 @@ jobs:
           assert (v['width'],v['height'])==(720,1280), 'Invalid dimensions'
           assert v['codec_name']=='h264' and a and a['codec_name']=='aac', 'Invalid codecs/audio'
           subprocess.run(['ffmpeg','-y','-ss','12','-i','output/final_candidate.mp4','-frames:v','1','output/final_sample.jpg'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-          report={'status':'GENERATED_METADATA_VALIDATED','duration_seconds':d,'dimensions':'720x1280','fps':v['r_frame_rate'],'video_codec':v['codec_name'],'audio_codec':a['codec_name'],'bytes':int(p['format']['size']),'scene_count':6,'visual_method':'six distinct AI-generated story frames with animated camera paths, film grain, vignette and cuts (2.5D; not diffusion-generated character motion)','voice':'edge-tts en-US-GuyNeural','music':'original synthesized ambient bed','visual_identity_review_required':True}
+          report={'status':'GENERATED_METADATA_VALIDATED','duration_seconds':d,'dimensions':'720x1280','fps':v['r_frame_rate'],'video_codec':v['codec_name'],'audio_codec':a['codec_name'],'bytes':int(p['format']['size']),'scene_count':6,'visual_method':'six distinct AI-generated story frames with animated camera paths, film grain, vignette and cuts (2.5D; not diffusion-generated character motion)','voice':'en-US-GuyNeural','music':'original synthesized ambient bed','visual_identity_review_required':True}
           Path('output/final_report.json').write_text(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))
           PY
 
