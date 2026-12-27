@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   assemble:
+    if: ${{ false }} # Disabled: public workflow must never synthesize production narration; use private approved human-performance assembly.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
