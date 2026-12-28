@@ -42,6 +42,13 @@ jobs:
           source = workflow_path.read_text(encoding="utf-8")
           workflow = yaml.safe_load(source)
           assert isinstance(workflow, dict) and "jobs" in workflow
+          # Public assembly must remain fail-closed until private approved human
+          # performance narration is the only supported production input.
+          assembly_path = Path(".github/workflows/assemble-six-shot-short.yml")
+          assembly = yaml.safe_load(assembly_path.read_text(encoding="utf-8"))
+          assert assembly["jobs"]["assemble"].get("if") == "${{ false }}", (
+              "Public six-shot assembly must stay disabled; it still contains a legacy synthetic narration path."
+          )
           assert "visual_preview.mp4" in source
           assert "WAITING_FOR_APPROVED_NARRATION" in source
           assert "narration_request.json" in source
