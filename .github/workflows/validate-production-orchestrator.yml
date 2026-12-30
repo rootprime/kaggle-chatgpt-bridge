@@ -46,8 +46,9 @@ jobs:
           # performance narration is the only supported production input.
           assembly_path = Path(".github/workflows/assemble-six-shot-short.yml")
           assembly = yaml.safe_load(assembly_path.read_text(encoding="utf-8"))
-          condition = str(assembly["jobs"]["assemble"].get("if", "")).strip()
-          assert condition == "false" or condition.endswith(" false }}"), (
+          raw_condition = assembly["jobs"]["assemble"].get("if", "")
+          condition = str(raw_condition).strip().lower()
+          assert raw_condition is False or condition == "false" or condition.endswith(" false }}"), (
               "Public six-shot assembly must stay disabled; it still contains a legacy synthetic narration path."
           )
           assert "visual_preview.mp4" in source
