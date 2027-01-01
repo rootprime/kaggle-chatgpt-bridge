@@ -1,0 +1,66 @@
+name: LTX-2.5 guest worker static validation
+
+on:
+  pull_request:
+    paths:
+      - "scripts/ltx25_guest_worker.py"
+      - ".github/workflows/ltx25-guest-worker-static.yml"
+  push:
+    branches:
+      - "feat/ltx25-guest-worker"
+    paths:
+      - "scripts/ltx25_guest_worker.py"
+      - ".github/workflows/ltx25-guest-worker-static.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install runtime imports used by the worker
+        run: python -m pip install --upgrade httpx huggingface_hub
+
+      - name: Compile worker
+        run: python -m py_compile scripts/ltx25_guest_worker.py
+
+      - name: Verify helper contracts
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import sys
+
+          path = "scripts/ltx25_guest_worker.py"
+          spec = importlib.util.spec_from_file_location("ltx25_guest_worker", path)
+          module = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = module
+          spec.loader.exec_module(module)
+
+          assert module.precomputed_reservation_seconds() == 120
+          args = module.positional_arguments("smoke test")
+          assert len(args) == 10
+          assert args == (
+              "smoke test", None, 896, 512, 2.0, 42,
+              "conv", False, True, True,
+          )
+          print("Helper contract checks passed.")
+          PY
+
+      - name: Prove dry-run ignores a pre-existing Hugging Face token file
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.cache/huggingface"
+          printf 'hf_ci_stale_token_must_not_be_used\n' > "$HOME/.cache/huggingface/token"
+          unset HF_TOKEN
+          python scripts/ltx25_guest_worker.py --dry-run "CI anonymous isolation smoke test" | tee dry-run.log
+          grep -Fx "Token: None" dry-run.log
+          grep -Fx "Estimated reservation: 120s" dry-run.log || grep -Fx "Reservation: 120s" dry-run.log

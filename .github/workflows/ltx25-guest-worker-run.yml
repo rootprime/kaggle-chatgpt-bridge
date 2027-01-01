@@ -1,0 +1,50 @@
+name: LTX-2.5 anonymous guest worker live smoke test
+
+on:
+  push:
+    branches:
+      - "feat/ltx25-guest-worker"
+    paths:
+      - ".github/workflows/ltx25-guest-worker-run.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ltx25-anonymous-guest-smoke
+  cancel-in-progress: false
+
+jobs:
+  generate-one-clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install worker dependencies
+        run: python -m pip install --upgrade httpx huggingface_hub gradio_client
+
+      - name: Run one anonymous LTX-2.5 request
+        shell: bash
+        run: |
+          unset HF_TOKEN
+          cat > guest-smoke-prompt.txt <<'PROMPT'
+          A cinematic two-second opening shot for a technology short about AI agents in 2027. An illustrated male technology founder with tousled black hair and light stubble, wearing a dark navy three-piece suit, white shirt and black tie, stands in a dark futuristic technology lab. Blue holographic interface panels glow behind him. He turns slightly toward the camera with a focused confident expression. Smooth subtle camera push-in, natural body movement, coherent face and hands, polished cinematic animation, clean synchronized ambient sound, no subtitles, no logos.
+          PROMPT
+          python scripts/ltx25_guest_worker.py --prompts-file guest-smoke-prompt.txt
+
+      - name: Upload generated clip and metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltx25-anonymous-guest-smoke
+          path: generated_videos/
+          if-no-files-found: ignore
+          retention-days: 7
