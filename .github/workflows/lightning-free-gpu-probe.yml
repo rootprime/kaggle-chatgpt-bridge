@@ -1,0 +1,30 @@
+name: Lightning AI free T4 availability probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe-free-gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LIGHTNING_USER_ID: ${{ secrets.LIGHTNING_USER_ID }}
+      LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
+      LIGHTNING_TEAMSPACE: ${{ secrets.LIGHTNING_TEAMSPACE }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install Lightning SDK
+        run: python -m pip install --upgrade lightning-sdk
+
+      - name: Request a bounded interruptible T4 allocation
+        run: python scripts/lightning_free_gpu_probe.py
