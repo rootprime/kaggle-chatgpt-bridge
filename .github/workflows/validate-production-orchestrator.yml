@@ -51,6 +51,17 @@ jobs:
           assert raw_condition is False or condition == "false" or condition.endswith(" false }}"), (
               "Public six-shot assembly must stay disabled; it still contains a legacy synthetic narration path."
           )
+          assembly_text = assembly_path.read_text(encoding="utf-8").lower()
+          forbidden_public_assembly = (
+              "edge_tts", "edge-tts", "communicate(", "voice.mp3",
+              "final_short.mp4", "actions/upload-artifact",
+              "SHOT5_ARTIFACT_ID", "SHOT6_ARTIFACT_ID", "LTX_ARTIFACT_ID",
+          )
+          leaked = [token for token in forbidden_public_assembly if token in assembly_text]
+          assert not leaked, (
+              "Public assembly must not contain narration, final-video upload, or stale artifact code: "
+              + ", ".join(leaked)
+          )
           assert "visual_preview.mp4" in source
           assert "WAITING_FOR_APPROVED_NARRATION" in source
           assert "narration_request.json" in source
